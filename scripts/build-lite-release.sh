@@ -293,7 +293,6 @@ if [ "$DO_CLEAN" = 1 ]; then
   "$FLUTTER_BIN" clean >/dev/null
   log "flutter pub get"
   "$FLUTTER_BIN" pub get >/dev/null
-  # managed.js 的 @version 会在每次打包时自增，这里不去动它；提交时随包一起带上。
 fi
 
 if [ "$DO_MACOS" = 1 ]; then
