@@ -1788,9 +1788,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "regenerate": MessageLookupByLibrary.simpleMessage("再生成"),
     "regexInvalid": MessageLookupByLibrary.simpleMessage("正規表現の形式が無効です"),
     "regionGroups": MessageLookupByLibrary.simpleMessage("地域グループ"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "該当ノードがない地域はグループを作成しません。どの地域にも該当しないノードは「其他节点」(その他のノード)に入ります",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("国/地域名"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("マッチング正規表現"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),

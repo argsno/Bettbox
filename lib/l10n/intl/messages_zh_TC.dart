@@ -1611,9 +1611,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "regenerate": MessageLookupByLibrary.simpleMessage("重新生成"),
     "regexInvalid": MessageLookupByLibrary.simpleMessage("規則運算式格式錯誤"),
     "regionGroups": MessageLookupByLibrary.simpleMessage("地區分組"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "沒有符合節點的地區不會產生策略組，未符合任何地區的節點歸入「其他节点」",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("國家名稱"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("匹配正則"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),

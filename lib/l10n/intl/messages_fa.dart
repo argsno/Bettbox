@@ -2153,9 +2153,6 @@ class MessageLookup extends MessageLookupByLibrary {
       "قالب عبارت باقاعده نامعتبر است",
     ),
     "regionGroups": MessageLookupByLibrary.simpleMessage("گروه‌های منطقه‌ای"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "منطقه‌هایی که گره منطبق ندارند ساخته نمی‌شوند؛ گره‌هایی که با هیچ منطقه‌ای منطبق نیستند به 其他节点 (سایر گره‌ها) می‌روند",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("نام منطقه"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("عبارت باقاعده منطبق"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),

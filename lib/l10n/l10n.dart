@@ -11039,16 +11039,6 @@ class AppLocalizations {
     );
   }
 
-  /// `Regions without matching nodes are skipped; nodes that match no region go to 其他节点 (other nodes)`
-  String get regionGroupsTip {
-    return Intl.message(
-      'Regions without matching nodes are skipped; nodes that match no region go to 其他节点 (other nodes)',
-      name: 'regionGroupsTip',
-      desc: '',
-      args: [],
-    );
-  }
-
   /// `Search services`
   String get searchServices {
     return Intl.message(

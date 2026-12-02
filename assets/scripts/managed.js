@@ -9,6 +9,13 @@ const Compatible_With_Bettbox = { ruleOptionsEnable: true };
 const ruleOptionsEnable = {
   '手动选择': true,
   '自动选择': false,
+  // 在「自动选择」之外额外生成 smart 类型的「智能选择」组：
+  // 按真实连接质量（首响应延迟、重传惩罚、失败冷却、按站点记忆）动态选路
+  '智能选择': false,
+  // 服务智能组（AI/YouTube/ChatGPT 等带 service 键的派生 smart 组）整组固定单一节点：
+  // 内核把该组所有域名的成败记成一条记录，任一域名应答成功即固定整组用同一台机器，
+  // 失败、掉出分数带或探测判 blocked 时自动换下一台；关闭后回到按站点分别记忆。
+  '智能选择整组固定': true,
 
   'AI': true,
   'FCM': true,
@@ -30,12 +37,22 @@ const ruleOptionsEnable = {
 
   '极简国内外分流模式': false,
   '生成地区自动选择组': false,
+  '生成地区智能选择组': false,
+  // 仅订阅合并时生效：App 会把当前成员的前缀注入 bettboxSubscriptionPrefix，
+  // 每个订阅生成「订阅 X」手动组，并按「自动选择」「智能选择」两个总开关附带自动/智能组。
+  '每订阅一个分组': false,
   '隐藏地区手动选择组': false,
   '分流组添加所有节点': false,
   '生成高低倍率组': false,
   '过滤低倍率节点': false,
   '过滤高倍率节点': false,
   '过滤非地区节点': true,
+  // 为未命中任何启用地区的节点生成「其他节点」组，与地区开关同极性；关闭后
+  // 这些节点仍保留在手动/自动/智能选择等包含全部节点的组里。
+  '其他节点': true,
+  // 为节点名命中流媒体关键词（streamingRegionRegex：流媒体/解锁/Netflix/Disney 等）
+  // 的节点生成「流媒体」组；无命中时不生成，命中地区的节点仍同时归入对应地区组。
+  '生成流媒体组': true,
   '禁用内核QUIC流量': true,
   '优先连接IPv6节点': false,
 };
@@ -192,7 +209,27 @@ const rateRegionDefinitions = [
   },
 ];
 
-const allRegionDefinitions = [...activeRegionDefinitions, ...rateRegionDefinitions];
+// 「流媒体」组与地区组同构：按节点名匹配而非按分流规则，命中的节点归入该组，
+// 与地区组不互斥（如「香港 Netflix 解锁」同时进入「香港」与「流媒体」）。
+// 匹配词只收机场标注流媒体/解锁节点的高频词，避免泛化误伤普通节点名。
+const streamingRegionName = '流媒体';
+const streamingRegionRegex =
+  /流媒体|流媒|全解|解锁|奈飞|迪士尼|油管|巴哈|声破天|netflix|disney|youtube|spotify|hulu|paramount|prime\s*video|(?<![A-Za-z])stream|(?<![A-Za-z])media(?![A-Za-z])|(?<![A-Za-z])NF(?![A-Za-z])|(?<![A-Za-z])BBC(?![A-Za-z])|(?<![A-Za-z])TVB(?![A-Za-z])|(?<![A-Za-z])HBO(?![A-Za-z])|(?<![A-Za-z])DAZN(?![A-Za-z])|(?<![A-Za-z])DMM(?![A-Za-z])|(?<![A-Za-z])abema|(?<![A-Za-z])bahamut|(?<![A-Za-z])emby|(?<![A-Za-z])plex|(?<![A-Za-z])tiktok/i;
+
+const streamingRegionDefinition = {
+  name: streamingRegionName,
+  regex: streamingRegionRegex,
+  icon: `${iconBaseUrl}common/Streaming.svg`,
+};
+
+// 自定义地区可能与倍率/流媒体组重名（老配置里已存下同名自定义地区），重名会让
+// Object.fromEntries 折叠分组桶后再生成两份同名组，内核无法加载；重名时让先
+// 定义的自定义地区胜出，内置定义被忽略。
+const allRegionDefinitions = [
+  ...activeRegionDefinitions,
+  ...rateRegionDefinitions,
+  streamingRegionDefinition,
+].filter((region, index, list) => list.findIndex((item) => item.name === region.name) === index);
 
 const ruleProviderCommonDomain = {
   type: 'http',
@@ -330,6 +367,22 @@ const urlTestBaseOption = {
   hidden: true,
 };
 
+// smart 组（proxies 方式）由解析器固定 600s 重测间隔，interval 无效；tolerance 被忽略，
+// 因此单独定义。lazy 显式开启：无人使用的 smart 组不再周期重测，与 url-test 组一致，
+// 闲置时探测侧也完全静默。
+const smartBaseOption = {
+  ...groupBaseOption,
+  type: 'smart',
+  lazy: true,
+  'exclude-type': 'DIRECT',
+  icon: `${iconBaseUrl}common/Auto.svg`,
+  hidden: true,
+};
+
+// App 在合并订阅时注入当前成员的前缀；单订阅执行时不存在这个变量。
+const subscriptionPrefix =
+  typeof bettboxSubscriptionPrefix === 'string' ? bettboxSubscriptionPrefix.trim() : '';
+
 const baseGroups = [
   {
     name: '手动选择',
@@ -340,6 +393,12 @@ const baseGroups = [
   {
     name: '自动选择',
     baseOption: urlTestBaseOption,
+    includeAll: true,
+    icon: `${iconBaseUrl}common/Auto.svg`,
+  },
+  {
+    name: '智能选择',
+    baseOption: smartBaseOption,
     includeAll: true,
     icon: `${iconBaseUrl}common/Auto.svg`,
   },
@@ -375,6 +434,8 @@ const serviceConfigs = [
   {
     name: 'YouTube',
     baseOption: selectBaseOption,
+    // 内置分流项直接带上服务键，开启「智能选择」后同样派生子组。
+    service: 'youtube',
     providers: {
       youtube: {
         ...ruleProviderCommonDomain,
@@ -710,8 +771,13 @@ const builtInReservedNames = [
   '直连',
   '其他节点',
   '其他节点-自动选择',
+  '其他节点-智能选择',
   ...serviceConfigs.map((svc) => svc.name),
-  ...allRegionDefinitions.flatMap((region) => [region.name, `${region.name}-自动选择`]),
+  ...allRegionDefinitions.flatMap((region) => [
+    region.name,
+    `${region.name}-自动选择`,
+    `${region.name}-智能选择`,
+  ]),
   ...directProxies.map((p) => p.name),
 ];
 
@@ -925,52 +991,115 @@ function filterAndNormalizeProxies(config) {
 }
 
 /**
- * 构建地区策略组，可附带自动选择组
+ * 构建地区策略组，可附带自动选择组与智能选择组
  */
 function createRegionGroup(name, icon, proxies, userNodes) {
   const generateRegionAutoSelectEnabled = ruleOptionsEnable.生成地区自动选择组 || ruleOptionsEnable.隐藏地区手动选择组;
+  const generateRegionSmartSelectEnabled = ruleOptionsEnable.生成地区智能选择组;
   const hideManualSelectGroupEnabled = ruleOptionsEnable.隐藏地区手动选择组;
   const region = userNodes ? { 'x-region': name } : {};
   const regionNodes = userNodes?.length ? { 'x-region-nodes': userNodes } : {};
 
-  if (generateRegionAutoSelectEnabled) {
-    const urlTestName = `${name}-自动选择`;
+  if (!generateRegionAutoSelectEnabled && !generateRegionSmartSelectEnabled) {
     return [
-      {
-        ...urlTestBaseOption,
-        name: urlTestName,
-        ...region,
-        proxies,
-      },
       {
         ...selectBaseOption,
         name,
         icon,
         ...region,
         ...regionNodes,
-        proxies: [urlTestName, ...proxies],
+        proxies,
         hidden: hideManualSelectGroupEnabled,
       },
     ];
   }
+
+  const autoSelectName = `${name}-自动选择`;
+  const smartSelectName = `${name}-智能选择`;
+  const regionGroups = [];
+  const groupProxies = [];
+
+  if (generateRegionAutoSelectEnabled) {
+    regionGroups.push({
+      ...urlTestBaseOption,
+      name: autoSelectName,
+      ...region,
+      proxies,
+    });
+    groupProxies.push(autoSelectName);
+  }
+  if (generateRegionSmartSelectEnabled) {
+    regionGroups.push({
+      ...smartBaseOption,
+      name: smartSelectName,
+      ...region,
+      proxies,
+    });
+    groupProxies.push(smartSelectName);
+  }
+
   return [
+    ...regionGroups,
     {
       ...selectBaseOption,
       name,
       icon,
       ...region,
       ...regionNodes,
-      proxies,
+      proxies: [...groupProxies, ...proxies],
       hidden: hideManualSelectGroupEnabled,
     },
   ];
 }
 
 /**
- * 将节点按地区/倍率归类，构建地区策略组、倍率策略组与「其他节点」组
+ * 构建单个订阅的策略组：一个手动组，外加可选的自动/智能子组。
+ * 组名由合并时注入的订阅前缀决定，避免不同订阅的组在合并阶段互相覆盖。
+ */
+function createSubscriptionGroups(proxies) {
+  if (!ruleOptionsEnable.每订阅一个分组 || !subscriptionPrefix || proxies.length === 0) {
+    return [];
+  }
+
+  const name = `订阅 ${subscriptionPrefix}`;
+  const autoSelectName = `${name}-自动选择`;
+  const smartSelectName = `${name}-智能选择`;
+  const groups = [];
+  const groupProxies = [];
+
+  if (ruleOptionsEnable.自动选择) {
+    groups.push({
+      ...urlTestBaseOption,
+      name: autoSelectName,
+      proxies,
+    });
+    groupProxies.push(autoSelectName);
+  }
+  if (ruleOptionsEnable.智能选择) {
+    groups.push({
+      ...smartBaseOption,
+      name: smartSelectName,
+      proxies,
+    });
+    groupProxies.push(smartSelectName);
+  }
+
+  groups.push({
+    ...selectBaseOption,
+    name,
+    icon: `${iconBaseUrl}common/Proxy.svg`,
+    proxies: [...groupProxies, ...proxies],
+  });
+  return groups;
+}
+
+/**
+ * 将节点按地区/倍率/流媒体归类，构建地区策略组、倍率策略组、「流媒体」组与「其他节点」组
  */
 function buildRegionGroups(filteredProxies) {
   const generateRateGroupEnabled = ruleOptionsEnable.生成高低倍率组;
+  const generateStreamingGroupEnabled = ruleOptionsEnable.生成流媒体组;
+  const otherGroupEnabled = ruleOptionsEnable.其他节点;
 
   const regionGroups = Object.fromEntries(allRegionDefinitions.map(({ name }) => [name, []]));
   const otherProxies = [];
@@ -990,9 +1119,13 @@ function buildRegionGroups(filteredProxies) {
 
   const regionDefs = [
     ...allRegionDefinitions.filter(
-      (r) => regionGroups[r.name].length > 0 && (generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
+      (r) =>
+        regionGroups[r.name].length > 0 &&
+        (r.name === streamingRegionName
+          ? generateStreamingGroupEnabled
+          : generateRateGroupEnabled || !rateRegionDefinitions.includes(r)),
     ),
-    ...(otherProxies.length > 0
+    ...(otherProxies.length > 0 && otherGroupEnabled
       ? [{ name: '其他节点', icon: `${iconBaseUrl}common/WorldMap.svg`, other: true }]
       : []),
   ];
@@ -1014,6 +1147,26 @@ function buildRegionGroups(filteredProxies) {
 /**
  * 构建用户自定义分流策略组与规则集
  */
+/**
+ * 与内核 smart 组的 `service` 选项对齐；命中这些规则集的分流项才能按服务连通性选路。
+ * 内核侧的探测策略在 core/Clash.Meta/adapter/outboundgroup/service_probe.go。
+ */
+const serviceConnectivityTags = {
+  openai: 'openai',
+  'google-gemini': 'google-gemini',
+  youtube: 'youtube',
+};
+
+function serviceKeyOfSets(sets) {
+  if (!Array.isArray(sets)) return null;
+  for (const set of sets) {
+    if (!set || typeof set.tag !== 'string') continue;
+    const key = serviceConnectivityTags[set.tag];
+    if (key) return key;
+  }
+  return null;
+}
+
 function buildCustomServices(reservedNames) {
   const knownProviders = { ...baseRuleProviders };
   for (const svc of serviceConfigs) Object.assign(knownProviders, svc.providers || {});
@@ -1055,12 +1208,19 @@ function buildCustomServices(reservedNames) {
 
     reservedNames.add(route.name);
     const reject = route.target === 'REJECT';
+    const service = reject ? null : serviceKeyOfSets(route.sets);
+    // 派生名只在未被占用时生效：已有分流项可能就叫 `X-智能选择`，重名会让整份
+    // 配置无法加载。smartName 是唯一判定点，构建策略组时不再重新拼接。
+    const derivedSmartName = service && ruleOptionsEnable['智能选择'] ? `${route.name}-智能选择` : null;
+    const smartName = derivedSmartName && !reservedNames.has(derivedSmartName) ? derivedSmartName : null;
+    if (smartName) reservedNames.add(smartName);
     services.push({
       name: route.name,
       baseOption: selectBaseOption,
       custom: true,
       direct: true,
       reject,
+      ...(smartName && { service, smartName }),
       ...(!reject && typeof route.target === 'string' && { defaultSelected: route.target }),
       ...(typeof route.icon === 'string' && route.icon && { icon: route.icon }),
       providers,
@@ -1111,10 +1271,18 @@ const groupOrderKeys = (() => {
 function sortByGroupOrder(services) {
   if (!groupOrderKeys) return services;
 
-  const keyOf = (name) =>
-    groupOrderKeys.get(name) ?? groupOrderKeys.get(name.replace(/-自动选择$/, '')) ?? [Infinity, Infinity];
+  const keyOf = (svc) => {
+    // 分流项派生的 smart 子组必须排在父组之前，否则内核解析父组时找不到它；
+    // 用户保存的顺序里可能正好有同名项，因此按父组名取顺序而不是按自身名。
+    const name = svc.service ? svc.name.replace(/-智能选择$/, '') : svc.name;
+    return (
+      groupOrderKeys.get(name) ??
+      groupOrderKeys.get(name.replace(/-(?:自动选择|智能选择)$/, '')) ??
+      [Infinity, Infinity]
+    );
+  };
   return services
-    .map((svc, index) => ({ svc, index, key: keyOf(svc.name) }))
+    .map((svc, index) => ({ svc, index, key: keyOf(svc) }))
     .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.index - b.index)
     .map((entry) => entry.svc);
 }
@@ -1188,11 +1356,19 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   const finalRuleProviders = { ...baseRuleProviders };
 
   const allProxiesNames = filteredProxies.map((p) => p.name);
-  const groupNamesOfSelect = generatedRegionGroups.filter((g) => g.type === 'select').map((g) => g.name);
+  const subscriptionGroups = createSubscriptionGroups(allProxiesNames);
+  const subscriptionGroupNames = subscriptionGroups
+    .filter((g) => g.type === 'select')
+    .map((g) => g.name);
+  const selectGroupNames = [
+    ...generatedRegionGroups.filter((g) => g.type === 'select').map((g) => g.name),
+    ...subscriptionGroupNames,
+  ];
   const baseGroupNames = baseGroups.filter((g) => ruleOptionsEnable[g.name]).map((g) => g.name);
 
   if (minimalModeEnabled) {
     const autoSelectGroupEnabled = ruleOptionsEnable.自动选择;
+    const smartSelectGroupEnabled = ruleOptionsEnable.智能选择;
 
     const adBlockService = ruleOptionsEnable.AdBlock ? serviceConfigs.find((svc) => svc.priority) : null;
     const adBlockGroup = adBlockService && {
@@ -1209,7 +1385,12 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     const defaultGroup = {
       ...selectBaseOption,
       name: '默认代理',
-      proxies: [...allProxiesNames, ...(autoSelectGroupEnabled ? ['自动选择'] : [])],
+      proxies: [
+        ...subscriptionGroupNames,
+        ...allProxiesNames,
+        ...(autoSelectGroupEnabled ? ['自动选择'] : []),
+        ...(smartSelectGroupEnabled ? ['智能选择'] : []),
+      ],
       icon: `${iconBaseUrl}common/Proxy.svg`,
     };
 
@@ -1218,6 +1399,12 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
       name: '自动选择',
       proxies: allProxiesNames,
       hidden: true,
+    };
+
+    const smartSelectGroup = {
+      ...smartBaseOption,
+      name: '智能选择',
+      proxies: allProxiesNames,
     };
 
     const directGroup = {
@@ -1234,6 +1421,8 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
       orderedGroups: [
         defaultGroup,
         ...(autoSelectGroupEnabled ? [autoSelectGroup] : []),
+        ...(smartSelectGroupEnabled ? [smartSelectGroup] : []),
+        ...subscriptionGroups,
         ...(adBlockGroup ? [adBlockGroup] : []),
         directGroup,
       ],
@@ -1248,12 +1437,14 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   functionalGroups.push({
     ...selectBaseOption,
     name: '默认代理',
-    proxies: [...groupNamesOfSelect, ...baseGroupNames],
+    proxies: [...selectGroupNames, ...baseGroupNames],
     icon: `${iconBaseUrl}common/Proxy.svg`,
   });
 
   const reservedNames = new Set([
     ...builtInReservedNames,
+    ...generatedRegionGroups.map((g) => g.name),
+    ...subscriptionGroups.map((g) => g.name),
     ...allProxiesNames,
   ]);
   const builtinServices = serviceConfigs.filter((svc) => ruleOptionsEnable[svc.name]);
@@ -1284,14 +1475,44 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
       groupProxies = [...rejectGroupProxies];
     } else {
       groupProxies = !addAllNodesToServiceGroupsEnabled
-        ? ['默认代理', ...baseGroupNames, ...groupNamesOfSelect, ...(svc.direct ? ['直连'] : [])]
+        ? ['默认代理', ...baseGroupNames, ...selectGroupNames, ...(svc.direct ? ['直连'] : [])]
         : [
           '默认代理',
           ...baseGroupNames,
-          ...groupNamesOfSelect,
+          ...selectGroupNames,
           ...allProxiesNames,
           ...(svc.direct ? ['直连'] : []),
         ];
+    }
+
+    // 命中已知服务的分流项在开启「智能选择」后附带一个 smart 子组，由内核按服务
+    // 连通性把不可用节点排到后面。自定义分流项在 buildCustomServices 里已经拿到
+    // smartName；内置分流项（如 YouTube）在这里补上，并让先占用的名字优先。
+    let serviceSmartName = svc.smartName ?? null;
+    if (
+      !serviceSmartName &&
+      svc.service &&
+      !svc.includeAll &&
+      !svc.reject &&
+      ruleOptionsEnable['智能选择'] &&
+      allProxiesNames.length
+    ) {
+      const derived = `${svc.name}-智能选择`;
+      if (!reservedNames.has(derived)) {
+        serviceSmartName = derived;
+        reservedNames.add(derived);
+      }
+    }
+    if (serviceSmartName) {
+      // pin 由「智能选择整组固定」决定：group=整组一条记忆固定单节点，site=按站点分别记忆。
+      functionalGroups.push({
+        ...smartBaseOption,
+        name: serviceSmartName,
+        service: svc.service,
+        pin: ruleOptionsEnable['智能选择整组固定'] ? 'group' : 'site',
+        proxies: [...allProxiesNames],
+      });
+      groupProxies = [serviceSmartName, ...groupProxies];
     }
 
     const defaultCandidates = Array.isArray(svc.defaultSelected)
@@ -1299,7 +1520,9 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
       : svc.defaultSelected !== undefined
         ? [svc.defaultSelected]
         : [];
-    const selected = defaultCandidates.find((name) => groupProxies.includes(name));
+    const selected =
+      defaultCandidates.find((name) => groupProxies.includes(name)) ??
+      (serviceSmartName ?? undefined);
     functionalGroups.push({
       ...svc.baseOption,
       name: svc.name,
@@ -1324,6 +1547,7 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     defaultGroup,
     ...sortByGroupOrder([
       ...serviceGroups,
+      ...subscriptionGroups,
       directGroup,
       ...generatedRegionGroups,
     ]),

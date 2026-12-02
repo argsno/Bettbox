@@ -2203,9 +2203,6 @@ class MessageLookup extends MessageLookupByLibrary {
       "Неверный формат регулярного выражения",
     ),
     "regionGroups": MessageLookupByLibrary.simpleMessage("Региональные группы"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "Регионы без подходящих узлов не создаются; узлы без региона попадают в 其他节点 (прочие узлы)",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("Название региона"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("Регулярное выражение"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),

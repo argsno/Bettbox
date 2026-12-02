@@ -1299,7 +1299,6 @@
   "routeNameInvalid": "名前にカンマや改行は使用できません",
   "groupOrderTip": "ドラッグでグループの順序を変更（確認して保存すると反映されます）",
   "regionGroups": "地域グループ",
-  "regionGroupsTip": "該当ノードがない地域はグループを作成しません。どの地域にも該当しないノードは「其他节点」(その他のノード)に入ります",
   "searchServices": "サービス名で検索",
   "customRuleSetUrl": "カスタムルールセット URL",
   "builtIn": "内蔵",

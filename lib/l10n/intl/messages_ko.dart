@@ -1788,9 +1788,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "regenerate": MessageLookupByLibrary.simpleMessage("다시 생성"),
     "regexInvalid": MessageLookupByLibrary.simpleMessage("정규식 형식이 잘못되었습니다"),
     "regionGroups": MessageLookupByLibrary.simpleMessage("지역 그룹"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "일치하는 노드가 없는 지역은 그룹을 만들지 않으며, 어느 지역에도 해당하지 않는 노드는 「其他节点」(기타 노드)로 분류됩니다",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("국가/지역 이름"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("일치 정규식"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),

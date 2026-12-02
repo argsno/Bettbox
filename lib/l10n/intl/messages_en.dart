@@ -2127,9 +2127,6 @@ class MessageLookup extends MessageLookupByLibrary {
       "Invalid regular expression",
     ),
     "regionGroups": MessageLookupByLibrary.simpleMessage("Region groups"),
-    "regionGroupsTip": MessageLookupByLibrary.simpleMessage(
-      "Regions without matching nodes are skipped; nodes that match no region go to 其他节点 (other nodes)",
-    ),
     "regionName": MessageLookupByLibrary.simpleMessage("Region Name"),
     "regionRegex": MessageLookupByLibrary.simpleMessage("Matching Regex"),
     "registerWarp": MessageLookupByLibrary.simpleMessage("WARP"),
