@@ -213,8 +213,12 @@ class ProxyCard extends StatelessWidget {
   }
 
   Widget _buildFooter(BuildContext context, Widget delayText) {
-    final smartBadge = groupType == GroupType.Smart
-        ? _SmartMemberBadge(groupName: groupName, proxyName: proxy.name)
+    final smartBadge = groupType.isAutomatic
+        ? _SmartMemberBadge(
+            groupName: groupName,
+            groupType: groupType,
+            proxyName: proxy.name,
+          )
         : null;
     if (type == ProxyCardType.expand) {
       final labelSmallHeight = measure.labelSmallHeight;
@@ -333,6 +337,7 @@ class ProxyCard extends StatelessWidget {
       locked:
           groupType.isComputedSelected &&
           ref.read(getProxyNameProvider(groupName)) == proxy.name,
+      avoided: ref.read(avoidedProxiesProvider).contains(proxy.name),
       coreRunning: ref.read(runTimeProvider) != null,
       proxyGroup: ref.read(groupsProvider).getGroup(proxy.name),
       proxyGroupSelected: ref.read(selectedMapProvider)[proxy.name] ?? '',
@@ -439,37 +444,49 @@ class _ProxyMetaTag extends StatelessWidget {
 
 class _SmartMemberBadge extends ConsumerWidget {
   final String groupName;
+  final GroupType groupType;
   final String proxyName;
 
   const _SmartMemberBadge({
     required this.groupName,
+    required this.groupType,
     required this.proxyName,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final member = ref.watch(
-      groupsProvider.select(
-        (groups) => groups.getGroup(groupName)?.smart?.members[proxyName],
-      ),
+    final isAvoided = ref.watch(
+      avoidedProxiesProvider.select((set) => set.contains(proxyName)),
     );
-    if (member == null) return const SizedBox.shrink();
+    final member = groupType == GroupType.Smart
+        ? ref.watch(
+            groupsProvider.select(
+              (groups) => groups.getGroup(groupName)?.smart?.members[proxyName],
+            ),
+          )
+        : null;
+    final avoided = isAvoided || (member?.avoided ?? false);
+    if (member == null && !avoided) return const SizedBox.shrink();
 
     final colorScheme = context.colorScheme;
     final String label;
     final Color bg;
     final Color fg;
 
-    if (member.blocked) {
-      label = member.region.isNotEmpty ? '${member.region} ×' : '×';
+    if (member?.blocked == true) {
+      label = member!.region.isNotEmpty ? '${member.region} ×' : '×';
       bg = colorScheme.errorContainer;
       fg = colorScheme.onErrorContainer;
-    } else if (member.cooling) {
+    } else if (avoided) {
+      label = '⊘';
+      bg = colorScheme.surfaceContainerHighest;
+      fg = colorScheme.onSurfaceVariant;
+    } else if (member?.cooling == true) {
       label = '!';
       bg = colorScheme.tertiaryContainer;
       fg = colorScheme.onTertiaryContainer;
-    } else if (member.verified) {
-      label = member.region.isNotEmpty ? member.region : '✓';
+    } else if (member?.verified == true) {
+      label = member!.region.isNotEmpty ? member.region : '✓';
       bg = colorScheme.primaryContainer;
       fg = colorScheme.onPrimaryContainer;
     } else {

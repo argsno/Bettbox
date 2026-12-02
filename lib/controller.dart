@@ -347,13 +347,16 @@ class AppController {
         if (generation != _coreGeneration) return;
 
         List<Group> groups = [];
+        Set<String> avoided = const {};
         for (var attempt = 0; attempt < 3; attempt++) {
           if (version != _backgroundLoadVersion) return;
           if (generation != _coreGeneration) return;
           if (attempt > 0) {
             await Future.delayed(Duration(milliseconds: 200 * attempt));
           }
-          groups = await clashCore.getProxiesGroups();
+          final snapshot = await clashCore.getProxiesSnapshot();
+          groups = snapshot.groups;
+          avoided = snapshot.avoided;
           if (groups.isNotEmpty) break;
         }
         if (version != _backgroundLoadVersion) return;
@@ -361,6 +364,7 @@ class AppController {
 
         if (groups.isNotEmpty) {
           _ref.read(groupsProvider.notifier).value = groups;
+          _ref.read(avoidedProxiesProvider.notifier).value = avoided;
         }
 
         scheduleIdleGc();
@@ -1531,15 +1535,16 @@ class AppController {
     Duration(milliseconds: 400),
   ];
 
-  Future<List<Group>> _retryGetProxiesGroups() async {
+  Future<({List<Group> groups, Set<String> avoided})>
+  _retryGetProxiesSnapshot() async {
     for (var attempt = 0; attempt < _kGroupRetryDelays.length; attempt++) {
       if (attempt > 0) {
         await Future.delayed(_kGroupRetryDelays[attempt]);
       }
-      final groups = await clashCore.getProxiesGroups();
-      if (groups.isNotEmpty) return groups;
+      final snapshot = await clashCore.getProxiesSnapshot();
+      if (snapshot.groups.isNotEmpty) return snapshot;
     }
-    return [];
+    return (groups: const <Group>[], avoided: const <String>{});
   }
 
   void _handleUpdateGroupsError(int generation, dynamic e) {
@@ -1582,7 +1587,8 @@ class AppController {
     try {
       final currentGroups = _ref.read(groupsProvider);
 
-      final newGroups = await _retryGetProxiesGroups();
+      final snapshot = await _retryGetProxiesSnapshot();
+      final newGroups = snapshot.groups;
 
       if (newGroups.isEmpty) {
         _handleUpdateGroupsError(
@@ -1591,6 +1597,7 @@ class AppController {
         );
         return;
       }
+      _ref.read(avoidedProxiesProvider.notifier).value = snapshot.avoided;
 
       try {
         final activeMode = await clashCore.getMode();
@@ -1734,6 +1741,24 @@ class AppController {
     }
     addCheckIp();
     unawaited(_retestDialerDependents(groupName));
+  }
+
+  Future<void> setProxyAvoided(String proxyName, bool avoided) async {
+    final prev = _ref.read(avoidedProxiesProvider);
+    final optimistic = Set<String>.from(prev);
+    if (avoided) {
+      optimistic.add(proxyName);
+    } else {
+      optimistic.remove(proxyName);
+    }
+    _ref.read(avoidedProxiesProvider.notifier).value = optimistic;
+    try {
+      await clashCore.setProxyAvoided(proxyName, avoided);
+      await updateGroups();
+    } catch (e) {
+      _ref.read(avoidedProxiesProvider.notifier).value = prev;
+      commonPrint.warn('Set proxy avoided failed: $e');
+    }
   }
 
   Future<void> _retestDialerDependents(String groupName) async {

@@ -38,8 +38,9 @@ type HealthCheck struct {
 	expectedStatus utils.IntRanges[uint16]
 	lastTouch      atomic.TypedValue[time.Time]
 	singleDo       *singledo.Single[struct{}]
-	timeout        time.Duration
-	cursors        map[string]int
+	timeout               time.Duration
+	cursors               map[string]int
+	periodicBatchSelector func(candidates []C.Proxy, url string) []C.Proxy
 }
 
 func (hc *HealthCheck) process() {

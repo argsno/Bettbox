@@ -387,6 +387,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "자동 업데이트 간격 (분)",
     ),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage("자동 그룹에서 회피"),
     "back": MessageLookupByLibrary.simpleMessage("뒤로"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage("배경 워터마크"),
     "backup": MessageLookupByLibrary.simpleMessage("백업"),
@@ -2274,6 +2275,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "현재 프로필을 업데이트할 수 없습니다",
     ),
     "unauthorized": MessageLookupByLibrary.simpleMessage("인증 안 됨"),
+    "unavoidProxy": MessageLookupByLibrary.simpleMessage("회피 해제"),
     "undo": MessageLookupByLibrary.simpleMessage("실행 취소"),
     "unifiedDelay": MessageLookupByLibrary.simpleMessage("통합 지연 시간"),
     "unifiedDelayDesc": MessageLookupByLibrary.simpleMessage(

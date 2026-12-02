@@ -1319,6 +1319,8 @@
   "iconCount": "{count} icons",
   "lockProxy": "Lock Node",
   "unlockProxy": "Unlock",
+  "avoidProxy": "Avoid in Automatic Groups",
+  "unavoidProxy": "Stop Avoiding",
   "addRegion": "Add Region",
   "regionName": "Region Name",
   "regionRegex": "Matching Regex",

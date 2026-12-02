@@ -180,13 +180,27 @@ func strategyRoundRobin(url string) strategyFn {
 			}()
 		}
 
+		avoidedStep := -1
+		var avoidedProxy C.Proxy
 		for ; i < length; i++ {
 			id := (idx + i) % length
 			proxy := proxies[id]
-			if proxy.AliveForTestUrl(url) {
-				i++
-				return proxy
+			if !proxy.AliveForTestUrl(url) {
+				continue
 			}
+			if IsProxyAvoided(proxy.Name()) {
+				if avoidedProxy == nil {
+					avoidedProxy = proxy
+					avoidedStep = i + 1
+				}
+				continue
+			}
+			i++
+			return proxy
+		}
+		if avoidedProxy != nil {
+			i = avoidedStep
+			return avoidedProxy
 		}
 
 		return proxies[0]
@@ -198,19 +212,37 @@ func strategyConsistentHashing(url string, keyOf keyFn) strategyFn {
 	return func(proxies []C.Proxy, metadata *C.Metadata, touch bool) C.Proxy {
 		key := utils.MapHash(keyOf(metadata))
 		buckets := int32(len(proxies))
+		var avoidedAlive C.Proxy
 		for i := 0; i < maxRetry; i, key = i+1, key+1 {
 			idx := jumpHash(key, buckets)
 			proxy := proxies[idx]
-			if proxy.AliveForTestUrl(url) {
-				return proxy
+			if !proxy.AliveForTestUrl(url) {
+				continue
 			}
+			if IsProxyAvoided(proxy.Name()) {
+				if avoidedAlive == nil {
+					avoidedAlive = proxy
+				}
+				continue
+			}
+			return proxy
 		}
 
 		// when availability is poor, traverse the entire list to get the available nodes
 		for _, proxy := range proxies {
-			if proxy.AliveForTestUrl(url) {
-				return proxy
+			if !proxy.AliveForTestUrl(url) {
+				continue
 			}
+			if IsProxyAvoided(proxy.Name()) {
+				if avoidedAlive == nil {
+					avoidedAlive = proxy
+				}
+				continue
+			}
+			return proxy
+		}
+		if avoidedAlive != nil {
+			return avoidedAlive
 		}
 
 		return proxies[0]
@@ -232,17 +264,37 @@ func strategyStickySessions(url string, keyOf keyFn) strategyFn {
 		}
 
 		nowIdx := idx
+		var avoidedAlive C.Proxy
+		avoidedIdx := -1
 		for i := 1; i < maxRetry; i++ {
 			proxy := proxies[nowIdx]
-			if proxy.AliveForTestUrl(url) {
+			if proxy.AliveForTestUrl(url) && !IsProxyAvoided(proxy.Name()) {
 				if !has || nowIdx != idx {
 					lruCache.Set(key, nowIdx)
 				}
 
 				return proxy
-			} else {
-				nowIdx = int(jumpHash(key+uint64(time.Now().UnixNano()), int32(length)))
 			}
+			if proxy.AliveForTestUrl(url) && avoidedAlive == nil {
+				avoidedAlive = proxy
+				avoidedIdx = nowIdx
+			}
+			nowIdx = int(jumpHash(key+uint64(time.Now().UnixNano()), int32(length)))
+		}
+
+		for i, proxy := range proxies {
+			if proxy.AliveForTestUrl(url) && !IsProxyAvoided(proxy.Name()) {
+				lruCache.Set(key, i)
+				return proxy
+			}
+			if proxy.AliveForTestUrl(url) && avoidedAlive == nil {
+				avoidedAlive = proxy
+				avoidedIdx = i
+			}
+		}
+		if avoidedAlive != nil {
+			lruCache.Set(key, avoidedIdx)
+			return avoidedAlive
 		}
 
 		lruCache.Set(key, 0)

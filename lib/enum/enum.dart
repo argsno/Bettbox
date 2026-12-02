@@ -69,6 +69,15 @@ extension GroupTypeExtension on GroupType {
     ].contains(this);
   }
 
+  bool get isAutomatic {
+    return [
+      GroupType.URLTest,
+      GroupType.Fallback,
+      GroupType.LoadBalance,
+      GroupType.Smart,
+    ].contains(this);
+  }
+
   static GroupType? getGroupType(String value) {
     final index = GroupTypeExtension.valueList.indexOf(value);
     if (index == -1) return null;
@@ -250,6 +259,8 @@ enum ActionMethod {
   mergeProfiles,
   getProxies,
   changeProxy,
+  getAvoidedProxies,
+  setProxyAvoided,
   getTraffic,
   getTrafficSnapshot,
   resetTraffic,

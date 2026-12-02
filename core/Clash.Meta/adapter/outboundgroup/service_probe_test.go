@@ -1130,16 +1130,25 @@ func TestSmartServiceGroupSitePinPerSiteMemory(t *testing.T) {
 func TestSmartGeneralGroupKeepsRotation(t *testing.T) {
 	a := newFakeProxy("A", 100)
 	b := newFakeProxy("B", 110)
-	s := newTestSmartWithProxies(a, b) // service stays empty: rotation is the point
-	metadata := &C.Metadata{Host: "rotate.example.com"}
-	s.rememberSite(metadata, "B", true, time.Now())
+	s := newTestSmartWithProxies(a, b)
+	served := &C.Metadata{Host: "sticky.example.com"}
+	s.rememberSite(served, "B", true, time.Now())
 
+	// Steadier exits: a served site stays on its active policy unless another
+	// policy becomes clearly faster.
+	for i := 0; i < 100; i++ {
+		if got := s.orderedCandidates(served, false)[0].Name(); got != "B" {
+			t.Fatalf("served site must stay sticky on B, got %s", got)
+		}
+	}
+
+	// Unserved sites still rotate across the preferred band.
 	seen := make(map[string]bool, 2)
 	for i := 0; i < 200; i++ {
-		seen[s.orderedCandidates(metadata, false)[0].Name()] = true
+		seen[s.orderedCandidates(&C.Metadata{Host: fmt.Sprintf("fresh-%d.example.org", i)}, false)[0].Name()] = true
 	}
 	if !seen["A"] || !seen["B"] {
-		t.Fatalf("a general group must keep rotating inside the band, saw %v", seen)
+		t.Fatalf("unserved sites must rotate inside the band, saw %v", seen)
 	}
 }
 

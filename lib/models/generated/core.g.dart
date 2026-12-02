@@ -324,6 +324,8 @@ const _$ActionMethodEnumMap = {
   ActionMethod.mergeProfiles: 'mergeProfiles',
   ActionMethod.getProxies: 'getProxies',
   ActionMethod.changeProxy: 'changeProxy',
+  ActionMethod.getAvoidedProxies: 'getAvoidedProxies',
+  ActionMethod.setProxyAvoided: 'setProxyAvoided',
   ActionMethod.getTraffic: 'getTraffic',
   ActionMethod.getTrafficSnapshot: 'getTrafficSnapshot',
   ActionMethod.resetTraffic: 'resetTraffic',

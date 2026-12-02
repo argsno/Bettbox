@@ -150,6 +150,13 @@ func handleAction(action *Action, result ActionResult) {
 			result.success(value)
 		})
 		return
+	case getAvoidedProxiesMethod:
+		result.success(handleGetAvoidedProxies())
+		return
+	case setProxyAvoidedMethod:
+		data := action.Data.(string)
+		result.success(handleSetProxyAvoided(data))
+		return
 	case getTrafficMethod:
 		result.success(handleGetTraffic())
 		return

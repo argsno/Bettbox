@@ -446,6 +446,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "Auto update interval (min)",
     ),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage(
+      "Avoid in Automatic Groups",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("Back"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "Background Watermark",
@@ -2715,6 +2718,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Unable to update current profile",
     ),
     "unauthorized": MessageLookupByLibrary.simpleMessage("Unauthorized"),
+    "unavoidProxy": MessageLookupByLibrary.simpleMessage("Stop Avoiding"),
     "undo": MessageLookupByLibrary.simpleMessage("Undo"),
     "unifiedDelay": MessageLookupByLibrary.simpleMessage("Unified Delay"),
     "unifiedDelayDesc": MessageLookupByLibrary.simpleMessage(

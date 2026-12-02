@@ -367,7 +367,7 @@ const urlTestBaseOption = {
   hidden: true,
 };
 
-// smart 组（proxies 方式）由解析器固定 600s 重测间隔，interval 无效；tolerance 被忽略，
+// smart 组默认 300s 重测间隔（>12 成员时常规周期仅抽测最常用 + 最久未测子集），tolerance 被忽略，
 // 因此单独定义。lazy 显式开启：无人使用的 smart 组不再周期重测，与 url-test 组一致，
 // 闲置时探测侧也完全静默。
 const smartBaseOption = {

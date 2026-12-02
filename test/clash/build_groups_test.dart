@@ -76,6 +76,7 @@ void main() {
     final smartPayload = json.encode({
       'names': ['ChatGPT-智能选择', 'US 01', 'HK 01'],
       'types': ['Smart', 'Shadowsocks', 'Trojan'],
+      'avoided': ['HK 01'],
       'groups': [
         {
           'name': 'ChatGPT-智能选择',
@@ -93,13 +94,16 @@ void main() {
                 'blocked': true,
                 'region': 'HK',
                 'cooling': true,
+                'avoided': true,
               },
             },
           },
         },
       ],
     });
-    final groups = buildGroups(smartPayload);
+    final snapshot = buildProxiesSnapshot(smartPayload);
+    expect(snapshot.avoided, {'HK 01'});
+    final groups = snapshot.groups;
     expect(groups, hasLength(1));
     final smart = groups.single.smart;
     expect(smart, isNotNull);
@@ -107,7 +111,9 @@ void main() {
     expect(smart.pin, 'group');
     expect(smart.members['US 01']?.verified, isTrue);
     expect(smart.members['US 01']?.region, 'US');
+    expect(smart.members['US 01']?.avoided, isFalse);
     expect(smart.members['HK 01']?.blocked, isTrue);
     expect(smart.members['HK 01']?.cooling, isTrue);
+    expect(smart.members['HK 01']?.avoided, isTrue);
   });
 }

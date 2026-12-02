@@ -1320,6 +1320,8 @@
   "iconCount": "아이콘 {count}개",
   "lockProxy": "노드 고정",
   "unlockProxy": "고정 해제",
+  "avoidProxy": "자동 그룹에서 회피",
+  "unavoidProxy": "회피 해제",
   "addRegion": "지역 추가",
   "regionName": "국가/지역 이름",
   "regionRegex": "일치 정규식",

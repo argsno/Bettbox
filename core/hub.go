@@ -197,9 +197,10 @@ func handleDecryptAgeConfig(params *DecryptAgeConfigParams) string {
 }
 
 type proxiesPayload struct {
-	Names  []string       `json:"names"`
-	Types  []string       `json:"types"`
-	Groups []groupPayload `json:"groups"`
+	Names   []string       `json:"names"`
+	Types   []string       `json:"types"`
+	Groups  []groupPayload `json:"groups"`
+	Avoided []string       `json:"avoided,omitempty"`
 }
 
 type groupPayload struct {
@@ -295,9 +296,10 @@ func orderedGroupNames(proxies map[string]constant.Proxy) []string {
 func marshalProxies(proxies map[string]constant.Proxy) ([]byte, error) {
 	groupNames := orderedGroupNames(proxies)
 	payload := proxiesPayload{
-		Names:  make([]string, 0, len(proxies)),
-		Types:  make([]string, 0, len(proxies)),
-		Groups: make([]groupPayload, 0, len(groupNames)),
+		Names:   make([]string, 0, len(proxies)),
+		Types:   make([]string, 0, len(proxies)),
+		Groups:  make([]groupPayload, 0, len(groupNames)),
+		Avoided: outboundgroup.AvoidedProxies(),
 	}
 	indexes := make(map[string]int, len(proxies))
 	indexOf := func(member constant.Proxy) int {
@@ -405,6 +407,23 @@ func handleChangeProxy(data string, fn func(string string)) {
 
 		fn("")
 	}()
+}
+
+func handleGetAvoidedProxies() string {
+	data, err := json.Marshal(outboundgroup.AvoidedProxies())
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
+func handleSetProxyAvoided(data string) string {
+	var params SetProxyAvoidedParams
+	if err := json.Unmarshal([]byte(data), &params); err != nil {
+		return err.Error()
+	}
+	outboundgroup.SetProxyAvoided(params.ProxyName, params.Avoided)
+	return ""
 }
 
 func getTrafficNow() (int64, int64) {
@@ -1466,6 +1485,9 @@ func handleSuspend(mode int) bool {
 func init() {
 	outboundgroup.SmartSelectionChangedHook = func() {
 		checkGroupsChanged()
+	}
+	outboundgroup.AvoidChangedHook = func() {
+		sendMessage(Message{Type: GroupsChangedMessage})
 	}
 	adapter.UrlTestHook = func(url string, name string, delay uint16) {
 		value := int32(-1)

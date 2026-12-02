@@ -64,6 +64,12 @@ func (hc *HealthCheck) compileOptionFilter(option *extraOption) *regexp2.Regexp 
 	return utils.MustCompileRegexp(strings.Join(filters, "|"), regexp2.None)
 }
 
+func (hc *HealthCheck) SetPeriodicBatchSelector(fn func(candidates []C.Proxy, url string) []C.Proxy) {
+	hc.mu.Lock()
+	hc.periodicBatchSelector = fn
+	hc.mu.Unlock()
+}
+
 func (hc *HealthCheck) selectBatch(url string, filterReg *regexp2.Regexp, reuse time.Duration) []C.Proxy {
 	proxies := hc.proxies
 	if len(proxies) == 0 {
@@ -77,6 +83,22 @@ func (hc *HealthCheck) selectBatch(url string, filterReg *regexp2.Regexp, reuse 
 			if ok, _ := filterReg.MatchString(proxy.Name()); ok {
 				matched = append(matched, proxy)
 			}
+		}
+	}
+	if reuse > 0 {
+		hc.mu.Lock()
+		selector := hc.periodicBatchSelector
+		hc.mu.Unlock()
+		if selector != nil {
+			picked := selector(matched, url)
+			batch := make([]C.Proxy, 0, len(picked))
+			for _, candidate := range picked {
+				if testedWithin(candidate, url, reuse) {
+					continue
+				}
+				batch = append(batch, candidate)
+			}
+			return batch
 		}
 	}
 	if len(matched) <= healthCheckBatchLimit {

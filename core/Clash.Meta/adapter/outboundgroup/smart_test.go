@@ -652,19 +652,30 @@ func TestSmartGeneralGroupKeepsPerSiteMemory(t *testing.T) {
 	now := time.Now()
 	s.rememberSite(&C.Metadata{Host: "hit.example.com"}, "Slower", true, now)
 
-	// On the site it served, the widened hit band keeps Slower preferred, so
-	// the rotation reaches it.
-	seen := make(map[string]bool, 2)
+	// Steadier exits: on the site it served, Slower stays sticky while inside
+	// the widened hit band (Best is not clearly faster).
 	for i := 0; i < 100; i++ {
-		order := s.orderedCandidates(&C.Metadata{Host: "hit.example.com"}, false)
-		seen[order[0].Name()] = true
+		if order := s.orderedCandidates(&C.Metadata{Host: "hit.example.com"}, false); order[0].Name() != "Slower" {
+			t.Fatalf("a served site must stay on its working policy while inside the hit band, got %s", order[0].Name())
+		}
 	}
-	if !seen["Best"] || !seen["Slower"] {
-		t.Fatalf("the rotation must reach both band members on the served site, saw %v", seen)
+
+	// Once another policy becomes clearly faster (outside the 40% widened band),
+	// the site moves to the clearly faster member.
+	best.delay = 50
+	s.mu.Lock()
+	s.invalidateRankCacheLocked()
+	s.mu.Unlock()
+	if order := s.orderedCandidates(&C.Metadata{Host: "hit.example.com"}, false); order[0].Name() != "Best" {
+		t.Fatalf("a clearly faster policy must take over the site, got %s", order[0].Name())
 	}
 
 	// Another site never served by Slower keeps the plain band, so the slower
 	// member is never the first pick there.
+	best.delay = 100
+	s.mu.Lock()
+	s.invalidateRankCacheLocked()
+	s.mu.Unlock()
 	for i := 0; i < 100; i++ {
 		if order := s.orderedCandidates(&C.Metadata{Host: "cold.example.org"}, false); order[0].Name() != "Best" {
 			t.Fatalf("an unserved site must not inherit the hit band, got %s", order[0].Name())

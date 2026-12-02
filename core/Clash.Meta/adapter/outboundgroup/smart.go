@@ -29,46 +29,62 @@ import (
 )
 
 const (
-	smartEwmaAlpha          = 0.3     // weight of the newest real-connection sample
-	smartEwmaSpikeAlpha     = 0.12    // conservative weight for sudden outlier latency spikes
-	smartEwmaStaleAlpha     = 0.5     // faster adaptation after a policy was idle past half-life
-	smartUnknownScore       = 500.0   // ms, assumed latency before any sample exists
-	smartMinScore           = 1.0     // ms
-	smartMaxScore           = 30000.0 // ms, hard clamp for stored/aged scores
-	smartSampleCap          = 5000.0  // ms, real-traffic TTFB above this is dropped (slow backend/LLM/long-poll)
-	smartSpikeFloor         = 1500.0  // ms, minimum ceiling before Winsorizing a single spike
-	smartSpikeMultiplier    = 3.0     // single sample clamped to max(score*3, 1500ms)
-	smartPreferredGapRatio  = 0.15    // preferred set: scores within max(15%, 5ms) of the best
-	smartPreferredGapMin    = 5.0     // ms
-	smartSitePreferredGap   = 0.4     // widened gap for policies that recently worked for the site
-	smartFailCooldown       = time.Minute
-	smartFailCooldownMax    = 8 * time.Minute
-	smartFailPenalty        = 600.0 // ms added while a policy is in failure cooldown
-	smartLossPenaltyPerPct  = 50.0  // ~50ms per 1% retransmission, like Surge
-	smartLossPenaltyMax     = 2000.0
-	smartJitterBaseMs       = 30.0  // ms of RTTVar tolerated without jitter penalty
-	smartJitterWeight       = 0.5   // ms penalty per ms of RTTVar above smartJitterBaseMs
-	smartJitterPenaltyMax   = 300.0 // ms
-	smartScoreHalfLife      = 10 * time.Minute
-	smartLossHalfLife       = 10 * time.Minute
-	smartUsageHalfLife      = 10 * time.Minute
-	smartSiteMemoryTTL      = time.Hour
-	smartSiteFailureTTL     = 10 * time.Minute
-	smartSiteMemoryMaxSites = 512
-	smartDialRetryLimit     = 3
-	smartDialMinBudget      = 500 * time.Millisecond
-	smartDialFirstMaxBudget = 2 * time.Second
-	smartHedgeMinDelay      = 300 * time.Millisecond
-	smartHedgeMaxDelay      = time.Second
-	smartRankCacheTTL       = time.Second
-	smartExploreEvery       = 25 // general groups probe one non-band alive member every N picks
-	smartWakeupCooldown     = 2 * time.Minute
+	smartEwmaAlpha              = 0.3     // weight of the newest real-connection sample
+	smartEwmaSpikeAlpha         = 0.12    // conservative weight for sudden outlier latency spikes
+	smartEwmaStaleAlpha         = 0.5     // faster adaptation after a policy was idle past half-life
+	smartUnknownScore           = 500.0   // ms, assumed latency before any sample exists
+	smartMinScore               = 1.0     // ms
+	smartMaxScore               = 30000.0 // ms, hard clamp for stored/aged scores
+	smartSampleCap              = 5000.0  // ms, real-traffic TTFB above this is dropped (slow backend/LLM/long-poll)
+	smartSpikeFloor             = 1500.0  // ms, minimum ceiling before Winsorizing a single spike
+	smartSpikeMultiplier        = 3.0     // single sample clamped to max(score*3, 1500ms)
+	smartPreferredGapRatio      = 0.15    // preferred set: scores within max(15%, 5ms) of the best
+	smartPreferredGapMin        = 5.0     // ms
+	smartSitePreferredGap       = 0.4     // widened gap for policies that recently worked for the site
+	smartFailCooldown           = time.Minute
+	smartFailCooldownMax        = 8 * time.Minute
+	smartFailPenalty            = 600.0 // ms added while a policy is in failure cooldown
+	smartLossPenaltyPerPct      = 50.0  // ~50ms per 1% retransmission, like Surge
+	smartLossPenaltyMax         = 2000.0
+	smartJitterBaseMs           = 30.0  // ms of RTTVar tolerated without jitter penalty
+	smartJitterWeight           = 0.5   // ms penalty per ms of RTTVar above smartJitterBaseMs
+	smartJitterPenaltyMax       = 300.0 // ms
+	smartScoreHalfLife          = 10 * time.Minute
+	smartLossHalfLife           = 10 * time.Minute
+	smartUsageHalfLife          = 10 * time.Minute
+	smartSiteMemoryTTL          = time.Hour
+	smartSiteFailureTTL         = 10 * time.Minute
+	smartSiteSlowTTL            = 10 * time.Minute
+	smartPendingSiteTTL         = 5 * time.Second
+	smartSiteMemoryMaxSites     = 512
+	smartDialRetryLimit         = 3
+	smartDialMinBudget          = 500 * time.Millisecond
+	smartDialFirstMaxBudget     = 2 * time.Second
+	smartHedgeMultiplier        = 1.5
+	smartHedgeMinDelay          = 200 * time.Millisecond
+	smartHedgeMaxDelay          = time.Second
+	smartRankCacheTTL           = time.Second
+	smartExploreEvery           = 25 // general groups probe one non-band alive member every N picks
+	smartWakeupCooldown         = 2 * time.Minute
+	smartTransferSampleBytes    = 1 << 20 // first 1 MiB response duration for slow-transfer detection
+	smartTransferIdleGap        = 2 * time.Second
+	smartSlowTransferRatio      = 3.0
+	smartSlowTransferFloorMs    = 2000.0
+	smartSlowTransferAbsMs      = 8000.0
+	smartSlowTransferStreak     = 2
+	smartHealthCheckSubsetLimit = 12
+	smartHealthCheckMostUsed    = 6
 )
 
 // smartUnansweredMinWait prevents fast caller-side cancellations (e.g. closed
 // tabs, canceled prefetch, fire-and-forget UDP) from penalizing healthy nodes
 // when no read error occurred.
 var smartUnansweredMinWait = 200 * time.Millisecond
+
+// smartSilentTimeout marks a connection as failed when no response data arrives
+// within 3 seconds of the first write so subsequent connections switch sooner.
+// Overridable in tests.
+var smartSilentTimeout = 3 * time.Second
 
 // smartHedgeDelayFn computes how long DialContext waits on the first candidate
 // before hedging with the second candidate. Overridable in tests.
@@ -78,7 +94,7 @@ func defaultSmartHedgeDelay(firstScore float64) time.Duration {
 	if firstScore <= 0 {
 		return smartHedgeMinDelay
 	}
-	d := time.Duration(firstScore*2) * time.Millisecond
+	d := time.Duration(firstScore*smartHedgeMultiplier) * time.Millisecond
 	if d < smartHedgeMinDelay {
 		return smartHedgeMinDelay
 	}
@@ -113,6 +129,7 @@ type SmartMemberSnapshot struct {
 	Blocked  bool   `json:"blocked,omitempty"`
 	Region   string `json:"region,omitempty"`
 	Cooling  bool   `json:"cooling,omitempty"`
+	Avoided  bool   `json:"avoided,omitempty"`
 }
 
 // SmartSnapshot summarizes a Smart group's runtime state.
@@ -358,11 +375,22 @@ func (st *smartPolicyState) decayedUsage(now time.Time) float64 {
 type smartSiteEntry struct {
 	lastSuccess time.Time
 	lastFailure time.Time
+	lastSlow    time.Time
+	slowStreak  int
 }
 
 type smartSiteRecord struct {
-	updated time.Time
-	proxies map[string]*smartSiteEntry
+	updated        time.Time
+	proxies        map[string]*smartSiteEntry
+	takeoverGen    uint64
+	takeoverWinner string
+	bestTransferMs float64
+	transferAt     time.Time
+}
+
+type smartPendingPick struct {
+	proxy string
+	at    time.Time
 }
 
 // smartRankCache is a short-lived, read-only score ranking shared by the
@@ -370,10 +398,11 @@ type smartSiteRecord struct {
 // it from the current record, per destination for a general group and once
 // for the whole service group.
 type smartRankCache struct {
-	proxies []C.Proxy
-	builtAt time.Time
-	gen     uint64
-	ranked  []smartCandidate
+	proxies  []C.Proxy
+	builtAt  time.Time
+	gen      uint64
+	avoidVer uint64
+	ranked   []smartCandidate
 }
 
 type Smart struct {
@@ -390,6 +419,7 @@ type Smart struct {
 	selected      string
 	states        map[string]*smartPolicyState
 	sites         map[string]*smartSiteRecord
+	sitePending   map[string]smartPendingPick
 	priority      []smartPriorityRule
 	priorityCache map[string]float64
 	rankCache     *smartRankCache
@@ -492,7 +522,12 @@ func (s *Smart) ImportStateFrom(prev *Smart) {
 			if rec == nil || now.Sub(rec.updated) > smartSiteMemoryTTL {
 				continue
 			}
-			newRec := &smartSiteRecord{updated: rec.updated, proxies: make(map[string]*smartSiteEntry, len(rec.proxies))}
+			newRec := &smartSiteRecord{
+				updated:        rec.updated,
+				proxies:        make(map[string]*smartSiteEntry, len(rec.proxies)),
+				bestTransferMs: rec.bestTransferMs,
+				transferAt:     rec.transferAt,
+			}
 			for name, entry := range rec.proxies {
 				if _, ok := memberSet[name]; !ok || entry == nil {
 					continue
@@ -572,6 +607,8 @@ func (s *Smart) Now() string {
 	bestUsage := 0.0
 	bestScoreName := ""
 	bestScore := math.MaxFloat64
+	avoidedScoreName := ""
+	avoidedScore := math.MaxFloat64
 	blockedScoreName := ""
 	blockedScore := math.MaxFloat64
 	for i, proxy := range proxies {
@@ -580,17 +617,26 @@ func (s *Smart) Now() string {
 		}
 		name := proxy.Name()
 		st := s.states[name]
-		if st != nil {
+		avoided := IsProxyAvoided(name)
+		blocked := s.serviceUnusableLocked(name, now)
+		if st != nil && !avoided && !blocked {
 			if usage := st.decayedUsage(now); usage > bestUsage {
 				bestUsage = usage
 				bestName = name
 			}
 		}
 		score := s.scoreOfSnapLocked(name, snaps[i].delay, st, now)
-		if s.serviceUnusableLocked(name, now) {
+		if blocked {
 			if score < blockedScore {
 				blockedScore = score
 				blockedScoreName = name
+			}
+			continue
+		}
+		if avoided {
+			if score < avoidedScore {
+				avoidedScore = score
+				avoidedScoreName = name
 			}
 			continue
 		}
@@ -599,11 +645,14 @@ func (s *Smart) Now() string {
 			bestScoreName = name
 		}
 	}
-	if bestName != "" && (bestScoreName == "" || !s.serviceUnusableLocked(bestName, now)) {
+	if bestName != "" {
 		return bestName
 	}
 	if bestScoreName != "" {
 		return bestScoreName
+	}
+	if avoidedScoreName != "" {
+		return avoidedScoreName
 	}
 	return blockedScoreName
 }
@@ -637,6 +686,7 @@ func (s *Smart) Snapshot() SmartSnapshot {
 			Blocked:  item.blocked,
 			Region:   region,
 			Cooling:  st != nil && st.inCooldown(now),
+			Avoided:  item.avoided,
 		}
 	}
 	return SmartSnapshot{
@@ -726,7 +776,7 @@ func dialAttemptContext(parentCtx context.Context, attempt, limit int) (context.
 	return context.WithTimeout(parentCtx, budget)
 }
 
-func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration) C.Conn {
+func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration, siteGen uint64) C.Conn {
 	s.reportUsed(proxy.Name())
 	conn.AppendToChains(s)
 
@@ -745,7 +795,7 @@ func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata,
 			}
 		})
 	}
-	return newSmartConn(conn, s, proxy.Name(), metadata, dialDone, dialLatency)
+	return newSmartConn(conn, s, proxy.Name(), metadata, dialDone, dialLatency, siteGen)
 }
 
 type hedgeResult struct {
@@ -760,7 +810,7 @@ type hedgeResult struct {
 // dialHedged dials candidates[0], and if it stays silent past hedgeDelay,
 // concurrently dials candidates[1] so slow or black-holed nodes fail over in
 // sub-second time. The loser is canceled and closed if it finishes late.
-func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, second C.Proxy, hedgeDelay time.Duration) (C.Conn, C.Proxy, error, bool) {
+func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, second C.Proxy, hedgeDelay time.Duration, siteGen uint64) (C.Conn, C.Proxy, error, bool) {
 	attemptCtx1, cancel1 := dialAttemptContext(ctx, 0, smartDialRetryLimit)
 	ch := make(chan hedgeResult, 2)
 
@@ -787,7 +837,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 	case res := <-ch:
 		cancel1()
 		if res.err == nil {
-			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency), res.proxy, nil, false
+			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, siteGen), res.proxy, nil, false
 		}
 		if smartDialFailure(ctx, res.err) {
 			s.reportFailure(res.proxy.Name(), metadata)
@@ -819,11 +869,16 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 	for completed := 0; completed < 2; completed++ {
 		res := <-ch
 		if res.err == nil {
+			connSiteGen := siteGen
 			// Cancel the slower branch and drain/close its connection if it arrives.
 			if res.idx == 0 && cancel2 != nil {
 				cancel2()
 			} else if res.idx == 1 {
 				cancel1()
+				// Backup takeover: move the site to the working policy immediately
+				// and advance takeoverGen so any in-flight connection on the slow
+				// primary cannot reclaim the site using a faster historical score.
+				connSiteGen = s.reportHedgeTakeover(first.Name(), second.Name(), metadata)
 			}
 			if completed == 0 {
 				go func() {
@@ -831,11 +886,9 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 					if other.conn != nil {
 						_ = other.conn.Close()
 					}
-					// If the primary timed out / errored while the hedge won,
-					// do not penalize a mere cancellation caused by winning.
 				}()
 			}
-			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency), res.proxy, nil, hedged
+			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, connSiteGen), res.proxy, nil, hedged
 		}
 		lastErr = res.err
 		lastProxy = res.proxy
@@ -848,7 +901,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 
 // DialContext implements C.ProxyAdapter
 func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	candidates, canHedge, firstScore := s.selectDialCandidates(metadata, true, false)
+	candidates, canHedge, firstScore, siteGen := s.selectDialCandidates(metadata, true, false)
 
 	var lastErr error
 	var lastProxy C.Proxy
@@ -856,7 +909,7 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 
 	if canHedge && len(candidates) >= 2 && ctx.Err() == nil {
 		hedgeDelay := smartHedgeDelayFn(firstScore)
-		conn, proxy, err, hedged := s.dialHedged(ctx, metadata, candidates[0], candidates[1], hedgeDelay)
+		conn, proxy, err, hedged := s.dialHedged(ctx, metadata, candidates[0], candidates[1], hedgeDelay, siteGen)
 		if err == nil {
 			return conn, nil
 		}
@@ -889,6 +942,8 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 			attempts++
 			if smartDialFailure(ctx, err) {
 				s.reportFailure(proxy.Name(), metadata)
+			} else {
+				s.clearPendingPick(metadata, proxy.Name())
 			}
 			if ctx.Err() != nil {
 				break
@@ -905,7 +960,7 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 			dialLatency = 0
 		}
 
-		return s.wrapDialedConn(conn, proxy, metadata, dialDone, dialLatency), nil
+		return s.wrapDialedConn(conn, proxy, metadata, dialDone, dialLatency, siteGen), nil
 	}
 
 	if lastErr == nil {
@@ -918,7 +973,7 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 
 // ListenPacketContext implements C.ProxyAdapter
 func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
-	candidates, _, _ := s.selectDialCandidates(metadata, true, true)
+	candidates, _, _, siteGen := s.selectDialCandidates(metadata, true, true)
 
 	var lastErr error
 	var lastProxy C.Proxy
@@ -944,6 +999,8 @@ func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
 			attempts++
 			if smartDialFailure(ctx, err) {
 				s.reportFailure(proxy.Name(), metadata)
+			} else {
+				s.clearPendingPick(metadata, proxy.Name())
 			}
 			if ctx.Err() != nil {
 				break
@@ -962,7 +1019,7 @@ func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
 		}
 		s.reportUsed(proxy.Name())
 		pc.AppendToChains(s)
-		return newSmartPacketConn(pc, s, proxy.Name(), metadata, listenDone, listenLatency), nil
+		return newSmartPacketConn(pc, s, proxy.Name(), metadata, listenDone, listenLatency, siteGen), nil
 	}
 
 	if lastErr == nil {
@@ -1034,6 +1091,11 @@ func (s *Smart) representativeProxy(metadata *C.Metadata, touch bool) C.Proxy {
 	}
 	if s.serviceGroupPin() {
 		if item := s.servicePick(proxies, now); item != nil {
+			return item.proxy
+		}
+	}
+	for _, item := range ranked {
+		if item.alive && !item.blocked && !item.avoided {
 			return item.proxy
 		}
 	}
@@ -1174,6 +1236,7 @@ type smartCandidate struct {
 	alive    bool
 	blocked  bool // probe verdict or repeated failures say this member cannot serve the service
 	verified bool // a decidable probe confirmed this member can serve the service
+	avoided  bool // user temporarily marked this proxy avoided in automatic groups
 }
 
 // siteStatus classifies a policy for one destination using a snapshot of the
@@ -1204,9 +1267,30 @@ func siteStatusRaw(entries map[string]*smartSiteEntry, name string, now time.Tim
 func siteEntryStatus(entry smartSiteEntry, now time.Time) (hit, miss bool) {
 	successFresh := !entry.lastSuccess.IsZero() && now.Sub(entry.lastSuccess) < smartSiteMemoryTTL
 	failureFresh := !entry.lastFailure.IsZero() && now.Sub(entry.lastFailure) < smartSiteFailureTTL
-	hit = successFresh && (!failureFresh || entry.lastSuccess.After(entry.lastFailure))
-	miss = failureFresh && !hit
+	slowFresh := !entry.lastSlow.IsZero() && now.Sub(entry.lastSlow) < smartSiteSlowTTL
+	var badAt time.Time
+	if failureFresh {
+		badAt = entry.lastFailure
+	}
+	if slowFresh && (!failureFresh || entry.lastSlow.After(badAt)) {
+		badAt = entry.lastSlow
+	}
+	badFresh := failureFresh || slowFresh
+	hit = successFresh && (!badFresh || entry.lastSuccess.After(badAt))
+	miss = badFresh && !hit
 	return hit, miss
+}
+
+func siteHasFreshHit(entries map[string]*smartSiteEntry, now time.Time) bool {
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		if hit, _ := siteEntryStatus(*entry, now); hit {
+			return true
+		}
+	}
+	return false
 }
 
 // stickySitePick returns the preferred member with the newest success in the
@@ -1261,7 +1345,7 @@ func preferredBandPick(ranked []smartCandidate, entries map[string]smartSiteEntr
 func preferredBandPickRaw(ranked []smartCandidate, entries map[string]*smartSiteEntry, now time.Time, sticky, deterministic bool) (int, bool) {
 	verifiedUsable := false
 	for _, item := range ranked {
-		if !item.alive || item.blocked || !item.verified {
+		if !item.alive || item.blocked || item.avoided || !item.verified {
 			continue
 		}
 		if _, miss := siteStatusRaw(entries, item.proxy.Name(), now); miss {
@@ -1271,7 +1355,7 @@ func preferredBandPickRaw(ranked []smartCandidate, entries map[string]*smartSite
 		break
 	}
 	usable := func(item smartCandidate) bool {
-		if !item.alive || item.blocked {
+		if !item.alive || item.blocked || item.avoided {
 			return false
 		}
 		if verifiedUsable && !item.verified {
@@ -1336,9 +1420,11 @@ func sameProxyList(a, b []C.Proxy) bool {
 // cached for smartRankCacheTTL and shared between connections; callers must
 // treat it as read-only.
 func (s *Smart) rankedCandidates(proxies []C.Proxy, now time.Time) []smartCandidate {
+	avoidVer := AvoidVersion()
 	s.mu.RLock()
 	if cache := s.rankCache; cache != nil &&
 		cache.gen == s.rankGen &&
+		cache.avoidVer == avoidVer &&
 		now.Sub(cache.builtAt) < smartRankCacheTTL &&
 		sameProxyList(cache.proxies, proxies) {
 		ranked := cache.ranked
@@ -1384,6 +1470,7 @@ func (s *Smart) rankedCandidates(proxies []C.Proxy, now time.Time) []smartCandid
 			alive:    snaps[i].alive,
 			blocked:  s.serviceUnusableLocked(name, now),
 			verified: s.serviceVerifiedLocked(name, now),
+			avoided:  IsProxyAvoided(name),
 		})
 	}
 	s.mu.RUnlock()
@@ -1393,12 +1480,13 @@ func (s *Smart) rankedCandidates(proxies []C.Proxy, now time.Time) []smartCandid
 	})
 
 	s.mu.Lock()
-	if s.rankGen == gen {
+	if s.rankGen == gen && AvoidVersion() == avoidVer {
 		s.rankCache = &smartRankCache{
-			proxies: proxies,
-			builtAt: now,
-			gen:     gen,
-			ranked:  candidates,
+			proxies:  proxies,
+			builtAt:  now,
+			gen:      gen,
+			avoidVer: avoidVer,
+			ranked:   candidates,
 		}
 	}
 	s.mu.Unlock()
@@ -1442,6 +1530,45 @@ func (s *Smart) resolvePriorityFactors(proxies []C.Proxy) []float64 {
 	return factors
 }
 
+// findFreshPendingPickLocked returns the shared in-flight pick for a new site
+// when it is still fresh, healthy, and within the preferred band.
+func (s *Smart) findFreshPendingPickLocked(ranked []smartCandidate, siteKey string, siteProxies map[string]*smartSiteEntry, now time.Time) (int, bool) {
+	if siteKey == "" || len(s.sitePending) == 0 {
+		return -1, false
+	}
+	pending, ok := s.sitePending[siteKey]
+	if !ok || pending.proxy == "" || now.Sub(pending.at) >= smartPendingSiteTTL {
+		return -1, false
+	}
+	if _, miss := siteStatusRaw(siteProxies, pending.proxy, now); miss {
+		return -1, false
+	}
+	best := math.MaxFloat64
+	pendingIdx := -1
+	for i, item := range ranked {
+		if !item.alive || item.blocked || item.avoided {
+			continue
+		}
+		if _, miss := siteStatusRaw(siteProxies, item.proxy.Name(), now); miss {
+			continue
+		}
+		if best == math.MaxFloat64 {
+			best = item.score
+		}
+		if item.proxy.Name() == pending.proxy {
+			pendingIdx = i
+		}
+	}
+	if pendingIdx < 0 || best == math.MaxFloat64 {
+		return -1, false
+	}
+	gap := math.Max(best*smartSitePreferredGap, smartPreferredGapMin)
+	if ranked[pendingIdx].score <= best+gap {
+		return pendingIdx, true
+	}
+	return -1, false
+}
+
 // pickFirstIndexLocked resolves the first candidate index using the group's
 // pinned member, site memory, and preferred band. Callers must hold s.mu.RLock.
 func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, now time.Time, allowExplore bool) (int, bool) {
@@ -1460,19 +1587,34 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 		}
 	}
 
-	// Controlled exploration for general groups: every smartExploreEvery picks,
-	// give a near-band or unsampled alive member a chance to prove it recovered.
-	if allowExplore && s.service == "" && len(ranked) > 1 && s.pickCounter.Add(1)%smartExploreEvery == 0 {
+	hasHit := siteHasFreshHit(siteProxies, now)
+	if !hasHit {
+		if idx, ok := s.findFreshPendingPickLocked(ranked, siteKey, siteProxies, now); ok {
+			return idx, false
+		}
+	}
+
+	// Controlled exploration for general groups only when a site does not yet
+	// have a steady exit, so active sites keep consistent egress IPs.
+	if allowExplore && !hasHit && s.service == "" && len(ranked) > 1 && s.pickCounter.Add(1)%smartExploreEvery == 0 {
 		if idx, ok := s.exploreCandidateLocked(ranked, siteProxies, now); ok {
 			return idx, false
 		}
 	}
 
-	if pick, ok := preferredBandPickRaw(ranked, siteProxies, now, s.service != "", s.serviceGroupPin()); ok {
+	// Steadier exits: keep a site on its working policy unless another candidate
+	// is clearly faster (outside the widened site band).
+	if pick, ok := preferredBandPickRaw(ranked, siteProxies, now, true, s.serviceGroupPin()); ok {
 		return pick, false
 	}
 
-	// Fallback when every live member has a site miss: prefer healthy live over blocked over dead.
+	// Fallback when every non-avoided live member has a site miss or all usable
+	// members are avoided: prefer healthy non-avoided, then avoided, then blocked, then dead.
+	for i, item := range ranked {
+		if item.alive && !item.blocked && !item.avoided {
+			return i, false
+		}
+	}
 	for i, item := range ranked {
 		if item.alive && !item.blocked {
 			return i, false
@@ -1498,7 +1640,7 @@ func (s *Smart) exploreCandidateLocked(ranked []smartCandidate, siteProxies map[
 	n := 0
 	for i := 1; i < limit; i++ {
 		item := ranked[i]
-		if !item.alive || item.blocked {
+		if !item.alive || item.blocked || item.avoided {
 			continue
 		}
 		if _, miss := siteStatusRaw(siteProxies, item.proxy.Name(), now); miss {
@@ -1520,29 +1662,57 @@ func (s *Smart) exploreCandidateLocked(ranked []smartCandidate, siteProxies map[
 // selectDialCandidates picks at most smartDialRetryLimit candidates on the hot
 // path (or all UDP-capable candidates up to the retry limit) without building
 // an O(N) slice on large rosters.
-func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP bool) (candidates []C.Proxy, canHedge bool, firstScore float64) {
+func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP bool) (candidates []C.Proxy, canHedge bool, firstScore float64, siteGen uint64) {
 	proxies := s.GetProxies(touch)
 	if len(proxies) == 0 {
-		return nil, false, 0
+		return nil, false, 0, 0
 	}
 	s.maybeProbeService(proxies)
 
 	now := time.Now()
 	ranked := s.rankedCandidates(proxies, now)
 	if len(ranked) == 0 {
-		return nil, false, 0
+		return nil, false, 0, 0
 	}
 	siteKey := s.memoryKey(metadata)
 
 	s.mu.RLock()
 	firstPick, isPinned := s.pickFirstIndexLocked(ranked, siteKey, now, !requireUDP)
-	var hit, miss bool
+	var hit, miss, hasHit, hasPending bool
 	if siteKey != "" && firstPick >= 0 {
 		if record := s.sites[siteKey]; record != nil {
+			siteGen = record.takeoverGen
 			hit, miss = siteStatusRaw(record.proxies, ranked[firstPick].proxy.Name(), now)
+			hasHit = siteHasFreshHit(record.proxies, now)
+		}
+		if pending, ok := s.sitePending[siteKey]; ok && pending.proxy != "" && now.Sub(pending.at) < smartPendingSiteTTL {
+			hasPending = true
 		}
 	}
 	s.mu.RUnlock()
+
+	// Concurrent connections opened to a new site share the same policy so the
+	// site sees a steady egress IP from the first burst of requests.
+	if siteKey != "" && !isPinned && !hasHit && !hasPending && firstPick >= 0 &&
+		ranked[firstPick].alive && !ranked[firstPick].blocked && !ranked[firstPick].avoided {
+		s.mu.Lock()
+		var siteProxies map[string]*smartSiteEntry
+		if record := s.sites[siteKey]; record != nil {
+			siteGen = record.takeoverGen
+			siteProxies = record.proxies
+		}
+		if siteHasFreshHit(siteProxies, now) {
+			if idx, ok := preferredBandPickRaw(ranked, siteProxies, now, true, s.serviceGroupPin()); ok {
+				firstPick = idx
+				hit, miss = siteStatusRaw(siteProxies, ranked[firstPick].proxy.Name(), now)
+			}
+		} else if idx, ok := s.findFreshPendingPickLocked(ranked, siteKey, siteProxies, now); ok {
+			firstPick = idx
+		} else {
+			s.setPendingPickLocked(siteKey, ranked[firstPick].proxy.Name(), now)
+		}
+		s.mu.Unlock()
+	}
 
 	order := make([]C.Proxy, 0, smartDialRetryLimit)
 	var secondHealthy bool
@@ -1551,7 +1721,7 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 		if requireUDP && !p.SupportUDP() {
 			return false
 		}
-		if len(order) == 1 && ranked[idx].alive && !ranked[idx].blocked {
+		if len(order) == 1 && ranked[idx].alive && !ranked[idx].blocked && !ranked[idx].avoided {
 			secondHealthy = true
 		}
 		order = append(order, p)
@@ -1561,15 +1731,15 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 	if firstPick >= 0 {
 		first := ranked[firstPick]
 		firstScore = first.score
-		log.Debugln("[Smart] %s picked %s (score %.1fms, siteHit=%t, siteMiss=%t, verified=%t, site=%q)",
-			s.Name(), first.proxy.Name(), first.score, hit, miss, first.verified, siteKey)
+		log.Debugln("[Smart] %s picked %s (score %.1fms, siteHit=%t, siteMiss=%t, verified=%t, avoided=%t, site=%q)",
+			s.Name(), first.proxy.Name(), first.score, hit, miss, first.verified, first.avoided, siteKey)
 		if addIfEligible(firstPick) {
-			return order, false, firstScore
+			return order, false, firstScore, siteGen
 		}
 	}
 
 	for i, item := range ranked {
-		if i == firstPick || !item.alive || item.blocked || !item.verified {
+		if i == firstPick || !item.alive || item.blocked || item.avoided || !item.verified {
 			continue
 		}
 		if addIfEligible(i) {
@@ -1578,7 +1748,17 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 	}
 	if len(order) < smartDialRetryLimit {
 		for i, item := range ranked {
-			if i == firstPick || !item.alive || item.blocked || item.verified {
+			if i == firstPick || !item.alive || item.blocked || item.avoided || item.verified {
+				continue
+			}
+			if addIfEligible(i) {
+				break
+			}
+		}
+	}
+	if len(order) < smartDialRetryLimit {
+		for i, item := range ranked {
+			if i == firstPick || !item.alive || item.blocked || !item.avoided {
 				continue
 			}
 			if addIfEligible(i) {
@@ -1610,12 +1790,12 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 	// Only hedge on non-pinned, non-service-group-pin TCP dials when the second
 	// candidate is healthy so service groups preserve strict single-IP affinity.
 	canHedge = !requireUDP && !isPinned && !s.serviceGroupPin() && len(order) >= 2 && secondHealthy
-	return order, canHedge, firstScore
+	return order, canHedge, firstScore, siteGen
 }
 
 // orderedCandidates returns the full ordered list of policies to try for one
 // request (preferred pick first, then remaining healthy verified, unverified,
-// blocked, and dead policies). Kept for full-order callers and unit tests.
+// avoided, blocked, and dead policies). Kept for full-order callers and unit tests.
 func (s *Smart) orderedCandidates(metadata *C.Metadata, touch bool) []C.Proxy {
 	proxies := s.GetProxies(touch)
 	if len(proxies) == 0 {
@@ -1644,18 +1824,24 @@ func (s *Smart) orderedCandidates(metadata *C.Metadata, touch bool) []C.Proxy {
 	if firstPick >= 0 {
 		first := ranked[firstPick]
 		order = append(order, first.proxy)
-		log.Debugln("[Smart] %s picked %s (score %.1fms, siteHit=%t, siteMiss=%t, verified=%t, site=%q)",
-			s.Name(), first.proxy.Name(), first.score, hit, miss, first.verified, siteKey)
+		log.Debugln("[Smart] %s picked %s (score %.1fms, siteHit=%t, siteMiss=%t, verified=%t, avoided=%t, site=%q)",
+			s.Name(), first.proxy.Name(), first.score, hit, miss, first.verified, first.avoided, siteKey)
 	}
 
 	for i, item := range ranked {
-		if i == firstPick || !item.alive || item.blocked || !item.verified {
+		if i == firstPick || !item.alive || item.blocked || item.avoided || !item.verified {
 			continue
 		}
 		order = append(order, item.proxy)
 	}
 	for i, item := range ranked {
-		if i == firstPick || !item.alive || item.blocked || item.verified {
+		if i == firstPick || !item.alive || item.blocked || item.avoided || item.verified {
+			continue
+		}
+		order = append(order, item.proxy)
+	}
+	for i, item := range ranked {
+		if i == firstPick || !item.alive || item.blocked || !item.avoided {
 			continue
 		}
 		order = append(order, item.proxy)
@@ -1724,6 +1910,10 @@ func (s *Smart) stateOf(name string) *smartPolicyState {
 }
 
 func (s *Smart) reportLatency(name string, metadata *C.Metadata, delayMs float64) {
+	s.reportLatencyWithGen(name, metadata, delayMs, 0, false)
+}
+
+func (s *Smart) reportLatencyWithGen(name string, metadata *C.Metadata, delayMs float64, connSiteGen uint64, checkTakeover bool) {
 	now := time.Now()
 	s.mu.Lock()
 	if delayMs < smartMinScore {
@@ -1735,7 +1925,156 @@ func (s *Smart) reportLatency(name string, metadata *C.Metadata, delayMs float64
 	if delayMs <= smartSampleCap {
 		s.stateOf(name).observeLatency(delayMs, now)
 	}
-	s.rememberSite(metadata, name, true, now)
+	if !checkTakeover || !s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
+		s.rememberSite(metadata, name, true, now)
+	}
+	s.mu.Unlock()
+}
+
+// revertSilentFailure clears a single failure strike previously recorded by the
+// 3-second silent timer when a slow backend (e.g. LLM thinking) eventually
+// responds on the same connection.
+func (s *Smart) revertSilentFailure(name string, metadata *C.Metadata, connSiteGen uint64) {
+	now := time.Now()
+	s.mu.Lock()
+	if st := s.states[name]; st != nil && st.failStreak > 0 {
+		st.failStreak--
+		if st.failStreak == 0 {
+			st.lastFail = time.Time{}
+		}
+		s.invalidateRankCacheLocked()
+	}
+	if !s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
+		s.rememberSite(metadata, name, true, now)
+	}
+	s.mu.Unlock()
+}
+
+// reportHedgeTakeover moves a site immediately to the working backup policy and
+// advances takeoverGen so an in-flight slow primary cannot reclaim the site
+// based on a faster historical score.
+func (s *Smart) reportHedgeTakeover(loserName, winnerName string, metadata *C.Metadata) uint64 {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.memoryKey(metadata)
+	if key == "" {
+		return 0
+	}
+	record := s.ensureSiteRecordLocked(key, now)
+	if loserName != "" {
+		loser := ensureSiteEntryLocked(record, loserName)
+		loser.lastFailure = now
+	}
+	if winnerName != "" {
+		winner := ensureSiteEntryLocked(record, winnerName)
+		winner.lastSuccess = now
+		s.setPendingPickLocked(key, winnerName, now)
+		record.takeoverWinner = winnerName
+	}
+	record.takeoverGen++
+	record.updated = now
+	s.invalidateRankCacheLocked()
+	return record.takeoverGen
+}
+
+// reportTransfer tracks how long the first 1 MiB of a continuous response takes
+// for a site. When a policy repeatedly delivers much slower than the site's
+// baseline (or absolute slow threshold), subsequent new connections switch away.
+func (s *Smart) reportTransfer(name string, metadata *C.Metadata, elapsedMs float64, connSiteGen uint64) {
+	if elapsedMs <= 0 || name == "" {
+		return
+	}
+	key := s.memoryKey(metadata)
+	if key == "" {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
+		return
+	}
+	record := s.ensureSiteRecordLocked(key, now)
+	entry := ensureSiteEntryLocked(record, name)
+
+	hasBaseline := record.bestTransferMs > 0 && !record.transferAt.IsZero() && now.Sub(record.transferAt) < smartSiteMemoryTTL
+	slow := false
+	if hasBaseline {
+		slow = elapsedMs >= math.Max(record.bestTransferMs*smartSlowTransferRatio, smartSlowTransferFloorMs)
+	} else {
+		slow = elapsedMs >= smartSlowTransferAbsMs
+	}
+
+	if slow {
+		entry.slowStreak++
+		if entry.slowStreak >= smartSlowTransferStreak {
+			entry.lastSlow = now
+			entry.slowStreak = 0
+			s.clearPendingPickLocked(key, name)
+			s.invalidateRankCacheLocked()
+		}
+		record.updated = now
+		return
+	}
+
+	entry.slowStreak = 0
+	if !hasBaseline {
+		record.bestTransferMs = elapsedMs
+	} else if elapsedMs < record.bestTransferMs {
+		record.bestTransferMs = record.bestTransferMs*0.6 + elapsedMs*0.4
+	} else {
+		record.bestTransferMs = record.bestTransferMs*0.9 + elapsedMs*0.1
+	}
+	record.transferAt = now
+	record.updated = now
+}
+
+func (s *Smart) supersededByTakeoverLocked(metadata *C.Metadata, name string, connSiteGen uint64) bool {
+	key := s.memoryKey(metadata)
+	if key == "" {
+		return false
+	}
+	record := s.sites[key]
+	if record == nil || record.takeoverGen == 0 {
+		return false
+	}
+	return record.takeoverGen > connSiteGen && record.takeoverWinner != name
+}
+
+func (s *Smart) setPendingPickLocked(key, name string, now time.Time) {
+	if key == "" || name == "" {
+		return
+	}
+	if s.sitePending == nil {
+		s.sitePending = make(map[string]smartPendingPick)
+	}
+	if len(s.sitePending) >= smartSiteMemoryMaxSites {
+		for k, v := range s.sitePending {
+			if now.Sub(v.at) >= smartPendingSiteTTL {
+				delete(s.sitePending, k)
+			}
+		}
+	}
+	s.sitePending[key] = smartPendingPick{proxy: name, at: now}
+}
+
+func (s *Smart) clearPendingPickLocked(key, name string) {
+	if key == "" || len(s.sitePending) == 0 {
+		return
+	}
+	if pending, ok := s.sitePending[key]; ok && (name == "" || pending.proxy == name) {
+		delete(s.sitePending, key)
+	}
+}
+
+func (s *Smart) clearPendingPick(metadata *C.Metadata, name string) {
+	key := s.memoryKey(metadata)
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	s.clearPendingPickLocked(key, name)
 	s.mu.Unlock()
 }
 
@@ -1744,6 +2083,7 @@ func (s *Smart) reportFailure(name string, metadata *C.Metadata) {
 	s.mu.Lock()
 	s.stateOf(name).observeFailure(now)
 	s.rememberSite(metadata, name, false, now)
+	s.clearPendingPickLocked(s.memoryKey(metadata), name)
 	s.invalidateRankCacheLocked()
 	s.mu.Unlock()
 	notifySmartSelectionChanged()
@@ -1802,17 +2142,10 @@ func (s *Smart) memoryKey(metadata *C.Metadata) string {
 	return getKey(metadata)
 }
 
-// rememberSite records the outcome that drives the group's site memory; the
-// caller must hold s.mu (write lock).
-func (s *Smart) rememberSite(metadata *C.Metadata, name string, success bool, now time.Time) {
-	key := s.memoryKey(metadata)
-	if key == "" || name == "" {
-		return
-	}
+func (s *Smart) ensureSiteRecordLocked(key string, now time.Time) *smartSiteRecord {
 	if s.sites == nil {
 		s.sites = make(map[string]*smartSiteRecord)
 	}
-
 	record, ok := s.sites[key]
 	if !ok {
 		if len(s.sites) >= smartSiteMemoryMaxSites {
@@ -1824,14 +2157,30 @@ func (s *Smart) rememberSite(metadata *C.Metadata, name string, success bool, no
 		record = &smartSiteRecord{proxies: make(map[string]*smartSiteEntry)}
 		s.sites[key] = record
 	}
+	return record
+}
 
+func ensureSiteEntryLocked(record *smartSiteRecord, name string) *smartSiteEntry {
 	entry, ok := record.proxies[name]
 	if !ok {
 		entry = &smartSiteEntry{}
 		record.proxies[name] = entry
 	}
+	return entry
+}
+
+// rememberSite records the outcome that drives the group's site memory; the
+// caller must hold s.mu (write lock).
+func (s *Smart) rememberSite(metadata *C.Metadata, name string, success bool, now time.Time) {
+	key := s.memoryKey(metadata)
+	if key == "" || name == "" {
+		return
+	}
+	record := s.ensureSiteRecordLocked(key, now)
+	entry := ensureSiteEntryLocked(record, name)
 	if success {
 		entry.lastSuccess = now
+		s.clearPendingPickLocked(key, name)
 	} else {
 		entry.lastFailure = now
 	}
@@ -1841,6 +2190,11 @@ func (s *Smart) rememberSite(metadata *C.Metadata, name string, success bool, no
 // pruneSites drops records untouched for the success TTL, expired per-proxy
 // entries, and records that became empty; the caller must hold s.mu (write lock).
 func (s *Smart) pruneSites(now time.Time) {
+	for key, pending := range s.sitePending {
+		if now.Sub(pending.at) >= smartPendingSiteTTL {
+			delete(s.sitePending, key)
+		}
+	}
 	for key, record := range s.sites {
 		if !record.updated.IsZero() && now.Sub(record.updated) > smartSiteMemoryTTL {
 			delete(s.sites, key)
@@ -1849,7 +2203,8 @@ func (s *Smart) pruneSites(now time.Time) {
 		for name, entry := range record.proxies {
 			successFresh := !entry.lastSuccess.IsZero() && now.Sub(entry.lastSuccess) < smartSiteMemoryTTL
 			failureFresh := !entry.lastFailure.IsZero() && now.Sub(entry.lastFailure) < smartSiteFailureTTL
-			if !successFresh && !failureFresh {
+			slowFresh := !entry.lastSlow.IsZero() && now.Sub(entry.lastSlow) < smartSiteSlowTTL
+			if !successFresh && !failureFresh && !slowFresh {
 				delete(record.proxies, name)
 			}
 		}
@@ -1873,6 +2228,100 @@ func (s *Smart) evictOldestSite() {
 	if oldestKey != "" {
 		delete(s.sites, oldestKey)
 	}
+}
+
+// selectPeriodicHealthCheckBatch caps routine background health checks for
+// large Smart groups (>12 members) to the most-used policies plus the
+// least-recently-tested ones, while keeping small groups and manual tests full.
+func (s *Smart) selectPeriodicHealthCheckBatch(candidates []C.Proxy, url string) []C.Proxy {
+	if len(candidates) <= smartHealthCheckSubsetLimit {
+		return candidates
+	}
+	now := time.Now()
+	type meta struct {
+		proxy    C.Proxy
+		usage    float64
+		score    float64
+		lastTest time.Time
+	}
+	items := make([]meta, 0, len(candidates))
+	snaps := snapshotProxyHealth(candidates, url)
+
+	s.mu.RLock()
+	for i, p := range candidates {
+		if p == nil {
+			continue
+		}
+		name := p.Name()
+		st := s.states[name]
+		var usage float64
+		if st != nil {
+			usage = st.decayedUsage(now)
+		}
+		var lastTest time.Time
+		if tested, ok := p.(interface{ LastTestTime(string) time.Time }); ok {
+			lastTest = tested.LastTestTime(url)
+		}
+		items = append(items, meta{
+			proxy:    p,
+			usage:    usage,
+			score:    s.scoreOfSnapLocked(name, snaps[i].delay, st, now),
+			lastTest: lastTest,
+		})
+	}
+	s.mu.RUnlock()
+
+	if len(items) <= smartHealthCheckSubsetLimit {
+		return candidates
+	}
+
+	selected := make([]C.Proxy, 0, smartHealthCheckSubsetLimit)
+	picked := make(map[string]struct{}, smartHealthCheckSubsetLimit)
+
+	byUsage := make([]meta, len(items))
+	copy(byUsage, items)
+	sort.SliceStable(byUsage, func(i, j int) bool {
+		if byUsage[i].usage != byUsage[j].usage {
+			return byUsage[i].usage > byUsage[j].usage
+		}
+		return byUsage[i].score < byUsage[j].score
+	})
+	for _, it := range byUsage {
+		if len(selected) >= smartHealthCheckMostUsed {
+			break
+		}
+		name := it.proxy.Name()
+		if _, ok := picked[name]; ok {
+			continue
+		}
+		picked[name] = struct{}{}
+		selected = append(selected, it.proxy)
+	}
+
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].lastTest.Equal(items[j].lastTest) {
+			return items[i].score < items[j].score
+		}
+		if items[i].lastTest.IsZero() {
+			return true
+		}
+		if items[j].lastTest.IsZero() {
+			return false
+		}
+		return items[i].lastTest.Before(items[j].lastTest)
+	})
+	for _, it := range items {
+		if len(selected) >= smartHealthCheckSubsetLimit {
+			break
+		}
+		name := it.proxy.Name()
+		if _, ok := picked[name]; ok {
+			continue
+		}
+		picked[name] = struct{}{}
+		selected = append(selected, it.proxy)
+	}
+	return selected
 }
 
 func parsePolicyPriority(value string) ([]smartPriorityRule, error) {
@@ -1905,10 +2354,12 @@ func parsePolicyPriority(value string) ([]smartPriorityRule, error) {
 }
 
 // smartConn wraps a member connection and feeds the group's scorer: it reports
-// the first-response latency on the first inbound byte, a failure when a request
-// was written and went unanswered, and the socket's retransmission/RTT counters
-// when it closes. Once first write and first read complete, ReaderReplaceable
-// and WriterReplaceable let sing's bufio.Copy bypass this wrapper completely.
+// the first-response latency on the first inbound byte, marks silent relays
+// failed after smartSilentTimeout with no reply, measures continuous first-1MiB
+// transfer duration for slow-transfer detection, and samples socket TCP stats
+// on close. Once the first write completes WriterReplaceable turns true, and
+// once the 1 MiB transfer sample finishes (or is abandoned on an idle gap)
+// ReaderReplaceable turns true so sing's bufio.Copy bypasses this wrapper.
 type smartConn struct {
 	C.Conn
 
@@ -1917,6 +2368,7 @@ type smartConn struct {
 	metadata    *C.Metadata
 	dialDone    time.Time     // dial completion, the earliest point latency can start
 	dialLatency time.Duration // time spent in proxy.DialContext
+	siteGen     uint64
 
 	firstWriteNano atomic.Int64 // UnixNano recorded right before the first outbound write
 	wroteData      atomic.Bool
@@ -1925,13 +2377,25 @@ type smartConn struct {
 	base    sockstat.TCPStats
 	baseOK  bool
 
-	firstByteOnce sync.Once
-	gotData       atomic.Bool
-	readErr       atomic.Bool
-	closeOnce     sync.Once
+	firstByteOnce  sync.Once
+	gotData        atomic.Bool
+	firstByteNano  atomic.Int64
+	lastReadNano   atomic.Int64
+	readBytes      atomic.Int64
+	transferDone   atomic.Bool
+	readErr        atomic.Bool
+	closed         atomic.Bool
+	silentReported atomic.Bool
+	silentTimerMu  sync.Mutex
+	silentTimer    *time.Timer
+	closeOnce      sync.Once
 }
 
-func newSmartConn(conn C.Conn, smart *Smart, proxyName string, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration) C.Conn {
+func newSmartConn(conn C.Conn, smart *Smart, proxyName string, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration, siteGen ...uint64) C.Conn {
+	var gen uint64
+	if len(siteGen) > 0 {
+		gen = siteGen[0]
+	}
 	sc := &smartConn{
 		Conn:        conn,
 		smart:       smart,
@@ -1939,6 +2403,7 @@ func newSmartConn(conn C.Conn, smart *Smart, proxyName string, metadata *C.Metad
 		metadata:    metadata,
 		dialDone:    dialDone,
 		dialLatency: dialLatency,
+		siteGen:     gen,
 	}
 	if sampler, ok := sockstat.Bind(conn); ok {
 		sc.sampler = sampler
@@ -1947,11 +2412,47 @@ func newSmartConn(conn C.Conn, smart *Smart, proxyName string, metadata *C.Metad
 	return sc
 }
 
+func (c *smartConn) startSilentTimer() {
+	timeout := smartSilentTimeout
+	if timeout <= 0 {
+		return
+	}
+	c.silentTimerMu.Lock()
+	defer c.silentTimerMu.Unlock()
+	if c.gotData.Load() || c.closed.Load() || c.silentTimer != nil {
+		return
+	}
+	c.silentTimer = time.AfterFunc(timeout, c.onSilentTimeout)
+}
+
+func (c *smartConn) stopSilentTimer() {
+	c.silentTimerMu.Lock()
+	t := c.silentTimer
+	c.silentTimer = nil
+	c.silentTimerMu.Unlock()
+	if t != nil {
+		t.Stop()
+	}
+}
+
+func (c *smartConn) onSilentTimeout() {
+	if c.gotData.Load() || c.closed.Load() {
+		return
+	}
+	if c.silentReported.CompareAndSwap(false, true) {
+		c.smart.reportFailure(c.proxyName, c.metadata)
+	}
+}
+
 func (c *smartConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
+		nowNano := time.Now().UnixNano()
 		if !c.gotData.Load() {
-			c.markFirstByte()
+			c.markFirstByte(nowNano)
+		}
+		if !c.transferDone.Load() {
+			c.observeReadBytes(int64(n), nowNano)
 		}
 	} else if err != nil && !errors.Is(err, io.EOF) {
 		c.readErr.Store(true)
@@ -1961,14 +2462,40 @@ func (c *smartConn) Read(b []byte) (int, error) {
 
 func (c *smartConn) ReadBuffer(buffer *buf.Buffer) error {
 	err := c.Conn.ReadBuffer(buffer)
-	if buffer.Len() > 0 {
+	if n := buffer.Len(); n > 0 {
+		nowNano := time.Now().UnixNano()
 		if !c.gotData.Load() {
-			c.markFirstByte()
+			c.markFirstByte(nowNano)
+		}
+		if !c.transferDone.Load() {
+			c.observeReadBytes(int64(n), nowNano)
 		}
 	} else if err != nil && !errors.Is(err, io.EOF) {
 		c.readErr.Store(true)
 	}
 	return err
+}
+
+func (c *smartConn) observeReadBytes(n int64, nowNano int64) {
+	prev := c.lastReadNano.Swap(nowNano)
+	if prev > 0 && time.Duration(nowNano-prev) > smartTransferIdleGap {
+		// Intermittent stream (WebSocket / SSE / paused media): stop sampling
+		// so idle application pauses never count as a slow transfer.
+		c.transferDone.Store(true)
+		return
+	}
+	if c.readBytes.Add(n) < smartTransferSampleBytes {
+		return
+	}
+	if !c.transferDone.CompareAndSwap(false, true) {
+		return
+	}
+	firstNano := c.firstByteNano.Load()
+	if firstNano <= 0 || nowNano <= firstNano {
+		return
+	}
+	elapsedMs := float64(nowNano-firstNano) / float64(time.Millisecond)
+	c.smart.reportTransfer(c.proxyName, c.metadata, elapsedMs, c.siteGen)
 }
 
 func (c *smartConn) Write(b []byte) (int, error) {
@@ -1981,7 +2508,9 @@ func (c *smartConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	if n > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
-		c.wroteData.Store(true)
+		if c.wroteData.CompareAndSwap(false, true) {
+			c.startSilentTimer()
+		}
 	}
 	return n, err
 }
@@ -1995,20 +2524,24 @@ func (c *smartConn) WriteBuffer(buffer *buf.Buffer) error {
 	err := c.Conn.WriteBuffer(buffer)
 	if err == nil && size > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
-		c.wroteData.Store(true)
+		if c.wroteData.CompareAndSwap(false, true) {
+			c.startSilentTimer()
+		}
 	}
 	return err
 }
 
 func (c *smartConn) Close() error {
 	c.closeOnce.Do(func() {
+		c.closed.Store(true)
+		c.stopSilentTimer()
 		// Skip socket sampling on multiplexed/UDP transports where Bind failed.
 		if c.baseOK && c.sampler != nil {
 			if stats, ok := c.sampler.Sample(); ok {
 				c.smart.reportRetransmit(c.proxyName, stats.Sub(c.base), true)
 			}
 		}
-		if c.wroteData.Load() && !c.gotData.Load() {
+		if c.wroteData.Load() && !c.gotData.Load() && !c.silentReported.Load() {
 			if c.shouldReportUnanswered() {
 				c.smart.reportFailure(c.proxyName, c.metadata)
 			}
@@ -2043,9 +2576,14 @@ func firstResponseDelay(base, firstByte time.Time, dialLatency time.Duration) ti
 	return delay
 }
 
-func (c *smartConn) markFirstByte() {
+func (c *smartConn) markFirstByte(nowNano int64) {
 	c.firstByteOnce.Do(func() {
 		c.gotData.Store(true)
+		c.firstByteNano.Store(nowNano)
+		c.stopSilentTimer()
+		if c.silentReported.Load() {
+			c.smart.revertSilentFailure(c.proxyName, c.metadata, c.siteGen)
+		}
 		base := c.dialDone
 		if firstNano := c.firstWriteNano.Load(); firstNano > 0 {
 			firstWrite := time.Unix(0, firstNano)
@@ -2053,8 +2591,8 @@ func (c *smartConn) markFirstByte() {
 				base = firstWrite
 			}
 		}
-		delayMs := float64(firstResponseDelay(base, time.Now(), c.dialLatency)) / float64(time.Millisecond)
-		c.smart.reportLatency(c.proxyName, c.metadata, delayMs)
+		delayMs := float64(firstResponseDelay(base, time.Unix(0, nowNano), c.dialLatency)) / float64(time.Millisecond)
+		c.smart.reportLatencyWithGen(c.proxyName, c.metadata, delayMs, c.siteGen, true)
 	})
 }
 
@@ -2063,7 +2601,7 @@ func (c *smartConn) Upstream() any {
 }
 
 func (c *smartConn) ReaderReplaceable() bool {
-	return c.gotData.Load()
+	return c.gotData.Load() && c.transferDone.Load()
 }
 
 func (c *smartConn) WriterReplaceable() bool {
@@ -2075,14 +2613,16 @@ var _ N.ExtendedConn = (*smartConn)(nil)
 
 // smartPacketConn wraps a member packet connection the way smartConn wraps a
 // TCP one: the first answered datagram feeds the latency scorer and the site
-// memory, and a session that wrote and went unanswered counts as a node
-// failure. Retransmission counters are TCP-only and have no UDP equivalent.
+// memory, and a session that wrote and went unanswered (either after
+// smartSilentTimeout or on close) counts as a node failure. Retransmission
+// counters are TCP-only and have no UDP equivalent.
 type smartPacketConn struct {
 	C.PacketConn
 
 	smart     *Smart
 	proxyName string
 	metadata  *C.Metadata
+	siteGen   uint64
 
 	listenDone    time.Time     // listen completion, the earliest point latency can start
 	listenLatency time.Duration // time spent in proxy.ListenPacketContext
@@ -2090,20 +2630,61 @@ type smartPacketConn struct {
 	firstWriteNano atomic.Int64
 	wroteData      atomic.Bool
 
-	firstReadOnce sync.Once
-	gotData       atomic.Bool
-	readErr       atomic.Bool
-	closeOnce     sync.Once
+	firstReadOnce  sync.Once
+	gotData        atomic.Bool
+	readErr        atomic.Bool
+	closed         atomic.Bool
+	silentReported atomic.Bool
+	silentTimerMu  sync.Mutex
+	silentTimer    *time.Timer
+	closeOnce      sync.Once
 }
 
-func newSmartPacketConn(pc C.PacketConn, smart *Smart, proxyName string, metadata *C.Metadata, listenDone time.Time, listenLatency time.Duration) C.PacketConn {
+func newSmartPacketConn(pc C.PacketConn, smart *Smart, proxyName string, metadata *C.Metadata, listenDone time.Time, listenLatency time.Duration, siteGen ...uint64) C.PacketConn {
+	var gen uint64
+	if len(siteGen) > 0 {
+		gen = siteGen[0]
+	}
 	return &smartPacketConn{
 		PacketConn:    pc,
 		smart:         smart,
 		proxyName:     proxyName,
 		metadata:      metadata,
+		siteGen:       gen,
 		listenDone:    listenDone,
 		listenLatency: listenLatency,
+	}
+}
+
+func (c *smartPacketConn) startSilentTimer() {
+	timeout := smartSilentTimeout
+	if timeout <= 0 {
+		return
+	}
+	c.silentTimerMu.Lock()
+	defer c.silentTimerMu.Unlock()
+	if c.gotData.Load() || c.closed.Load() || c.silentTimer != nil {
+		return
+	}
+	c.silentTimer = time.AfterFunc(timeout, c.onSilentTimeout)
+}
+
+func (c *smartPacketConn) stopSilentTimer() {
+	c.silentTimerMu.Lock()
+	t := c.silentTimer
+	c.silentTimer = nil
+	c.silentTimerMu.Unlock()
+	if t != nil {
+		t.Stop()
+	}
+}
+
+func (c *smartPacketConn) onSilentTimeout() {
+	if c.gotData.Load() || c.closed.Load() {
+		return
+	}
+	if c.silentReported.CompareAndSwap(false, true) {
+		c.smart.reportFailure(c.proxyName, c.metadata)
 	}
 }
 
@@ -2139,14 +2720,18 @@ func (c *smartPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	n, err := c.PacketConn.WriteTo(b, addr)
 	if n > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
-		c.wroteData.Store(true)
+		if c.wroteData.CompareAndSwap(false, true) {
+			c.startSilentTimer()
+		}
 	}
 	return n, err
 }
 
 func (c *smartPacketConn) Close() error {
 	c.closeOnce.Do(func() {
-		if c.wroteData.Load() && !c.gotData.Load() {
+		c.closed.Store(true)
+		c.stopSilentTimer()
+		if c.wroteData.Load() && !c.gotData.Load() && !c.silentReported.Load() {
 			if c.shouldReportUnanswered() {
 				c.smart.reportFailure(c.proxyName, c.metadata)
 			}
@@ -2173,6 +2758,10 @@ func (c *smartPacketConn) shouldReportUnanswered() bool {
 func (c *smartPacketConn) markFirstRead() {
 	c.firstReadOnce.Do(func() {
 		c.gotData.Store(true)
+		c.stopSilentTimer()
+		if c.silentReported.Load() {
+			c.smart.revertSilentFailure(c.proxyName, c.metadata, c.siteGen)
+		}
 		base := c.listenDone
 		if firstNano := c.firstWriteNano.Load(); firstNano > 0 {
 			firstWrite := time.Unix(0, firstNano)
@@ -2181,7 +2770,7 @@ func (c *smartPacketConn) markFirstRead() {
 			}
 		}
 		delayMs := float64(firstResponseDelay(base, time.Now(), c.listenLatency)) / float64(time.Millisecond)
-		c.smart.reportLatency(c.proxyName, c.metadata, delayMs)
+		c.smart.reportLatencyWithGen(c.proxyName, c.metadata, delayMs, c.siteGen, true)
 	})
 }
 
@@ -2205,6 +2794,10 @@ func normalizePinMode(value string) (pinSite bool, err error) {
 	}
 }
 
+type periodicBatchProvider interface {
+	SetPeriodicBatchSelector(fn func(candidates []C.Proxy, url string) []C.Proxy)
+}
+
 func NewSmart(option GroupCommonOption, smartOption SmartOption, emptyFallback C.Proxy, providers []P.ProxyProvider) (*Smart, error) {
 	priority, err := parsePolicyPriority(smartOption.PolicyPriority)
 	if err != nil {
@@ -2222,7 +2815,7 @@ func NewSmart(option GroupCommonOption, smartOption SmartOption, emptyFallback C
 	}
 	interval := time.Duration(option.Interval) * time.Second
 	if interval <= 0 {
-		interval = 10 * time.Minute
+		interval = 5 * time.Minute
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Smart{
@@ -2247,12 +2840,20 @@ func NewSmart(option GroupCommonOption, smartOption SmartOption, emptyFallback C
 		cancel:         cancel,
 		states:         make(map[string]*smartPolicyState),
 		sites:          make(map[string]*smartSiteRecord),
+		sitePending:    make(map[string]smartPendingPick),
 		priority:       priority,
 		priorityCache:  make(map[string]float64),
 		service:        service,
 		pinSite:        pinSite,
 		verdicts:       make(map[string]serviceVerdict),
 		attempts:       make(map[string]serviceProbeAttempt),
+	}
+	for _, pd := range providers {
+		if pd != nil && pd.VehicleType() == P.Compatible {
+			if bp, ok := pd.(periodicBatchProvider); ok {
+				bp.SetPeriodicBatchSelector(s.selectPeriodicHealthCheckBatch)
+			}
+		}
 	}
 	if service != "" {
 		s.loadPersistedVerdicts(time.Now())
