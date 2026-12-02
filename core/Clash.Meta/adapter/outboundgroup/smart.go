@@ -1978,11 +1978,23 @@ func (s *Smart) reportHedgeTakeover(loserName, winnerName string, metadata *C.Me
 	return record.takeoverGen
 }
 
+// isSlowBackendService reports whether the group serves a slow-TTFB/slow-stream
+// AI preset (e.g. openai, google-gemini) where 3s silent-fail and 1 MiB
+// slow-transfer demotion would falsely rotate the egress IP during normal LLM
+// thinking or token generation.
+func (s *Smart) isSlowBackendService() bool {
+	if s == nil || s.service == "" {
+		return false
+	}
+	preset, ok := servicePresets[s.service]
+	return ok && preset.slowBackend
+}
+
 // reportTransfer tracks how long the first 1 MiB of a continuous response takes
 // for a site. When a policy repeatedly delivers much slower than the site's
 // baseline (or absolute slow threshold), subsequent new connections switch away.
 func (s *Smart) reportTransfer(name string, metadata *C.Metadata, elapsedMs float64, connSiteGen uint64) {
-	if elapsedMs <= 0 || name == "" {
+	if s.isSlowBackendService() || elapsedMs <= 0 || name == "" {
 		return
 	}
 	key := s.memoryKey(metadata)
@@ -2409,10 +2421,16 @@ func newSmartConn(conn C.Conn, smart *Smart, proxyName string, metadata *C.Metad
 		sc.sampler = sampler
 		sc.base, sc.baseOK = sampler.Sample()
 	}
+	if smart != nil && smart.isSlowBackendService() {
+		sc.transferDone.Store(true)
+	}
 	return sc
 }
 
 func (c *smartConn) startSilentTimer() {
+	if c.smart != nil && c.smart.isSlowBackendService() {
+		return
+	}
 	timeout := smartSilentTimeout
 	if timeout <= 0 {
 		return
@@ -2657,6 +2675,9 @@ func newSmartPacketConn(pc C.PacketConn, smart *Smart, proxyName string, metadat
 }
 
 func (c *smartPacketConn) startSilentTimer() {
+	if c.smart != nil && c.smart.isSlowBackendService() {
+		return
+	}
 	timeout := smartSilentTimeout
 	if timeout <= 0 {
 		return

@@ -93,13 +93,19 @@ type servicePreset struct {
 	// leaves the response body unread. It pauses a body check whose page is too
 	// heavy for what the check adds to the routing decision.
 	skipBody bool
-	blocked  map[string]struct{}
+	// slowBackend marks interactive AI services whose server-side thinking and
+	// token generation naturally pause past 3s or stream below 500 KB/s; Smart
+	// skips 3s silent-fail and 1 MiB slow-transfer demotion so normal LLM
+	// responses do not rotate the group's egress IP.
+	slowBackend bool
+	blocked     map[string]struct{}
 }
 
 var servicePresets = map[string]servicePreset{
 	"openai": {
-		url:   "https://chatgpt.com/cdn-cgi/trace",
-		trace: true,
+		url:         "https://chatgpt.com/cdn-cgi/trace",
+		trace:       true,
+		slowBackend: true,
 		blocked: serviceRegionSet(
 			"CN", "HK", "MO", "RU", "IR", "KP", "SY", "CU", "VE", "BY",
 			"AF", "SS", "YE", "ZW", "MM", "SD", "SO", "CF",
@@ -108,6 +114,7 @@ var servicePresets = map[string]servicePreset{
 	"google-gemini": {
 		url:            "https://gemini.google.com/",
 		maxBody:        serviceProbeGeminiMaxBody,
+		slowBackend:    true,
 		regionPatterns: geminiRegionPatterns,
 		blockedPaths:   []string{"sorry.google.com", "unavailable"},
 		unavailablePhrases: []string{
@@ -674,20 +681,30 @@ func (s *Smart) selectServiceProbeMembersLocked(proxies []C.Proxy, now time.Time
 
 func (s *Smart) selectServiceProbeMembersFromSnapLocked(proxies []C.Proxy, snaps []proxyHealthSnap, now time.Time) ([]C.Proxy, int) {
 	type candidate struct {
-		proxy C.Proxy
-		score float64
+		proxy   C.Proxy
+		score   float64
+		avoided bool
 	}
 	ranking := make([]candidate, 0, len(proxies))
 	for i, proxy := range proxies {
 		if proxy == nil || !snaps[i].alive {
 			continue
 		}
+		name := proxy.Name()
 		ranking = append(ranking, candidate{
-			proxy: proxy,
-			score: s.scoreOfSnapLocked(proxy.Name(), snaps[i].delay, s.states[proxy.Name()], now),
+			proxy:   proxy,
+			score:   s.scoreOfSnapLocked(name, snaps[i].delay, s.states[name], now),
+			avoided: IsProxyAvoided(name),
 		})
 	}
-	sort.SliceStable(ranking, func(i, j int) bool { return ranking[i].score < ranking[j].score })
+	// Rank non-avoided members ahead of avoided ones so the probe quota serves
+	// candidates the group will actually pick first.
+	sort.SliceStable(ranking, func(i, j int) bool {
+		if ranking[i].avoided != ranking[j].avoided {
+			return !ranking[i].avoided
+		}
+		return ranking[i].score < ranking[j].score
+	})
 
 	pending := make([]C.Proxy, 0, serviceProbeBatch)
 	var staleBlocked []C.Proxy

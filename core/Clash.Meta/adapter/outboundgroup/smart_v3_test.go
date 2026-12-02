@@ -424,3 +424,166 @@ func TestAvoidInAutomaticGroups(t *testing.T) {
 		}
 	})
 }
+
+func TestSmartAIServiceSkipsSilentTimeoutButFailsOnUnansweredClose(t *testing.T) {
+	origTimeout := smartSilentTimeout
+	smartSilentTimeout = 30 * time.Millisecond
+	defer func() { smartSilentTimeout = origTimeout }()
+
+	for _, svc := range []string{"openai", "google-gemini"} {
+		t.Run(svc, func(t *testing.T) {
+			a := newFakeProxy("US-1", 80)
+			b := newFakeProxy("US-2", 120)
+			s := newTestSmartWithProxies(a, b)
+			s.service = svc
+			meta := &C.Metadata{Host: "api.example.com"}
+			s.reportLatency("US-1", meta, 80)
+
+			// TCP: waiting past smartSilentTimeout during LLM thinking must NOT fail or rotate the pin.
+			sc := newSmartConn(&fakeConn{}, s, "US-1", meta, time.Now(), 0).(*smartConn)
+			if _, err := sc.Write([]byte("prompt")); err != nil {
+				t.Fatalf("write failed: %v", err)
+			}
+			time.Sleep(70 * time.Millisecond)
+
+			s.mu.RLock()
+			streak := s.states["US-1"].failStreak
+			s.mu.RUnlock()
+			if streak != 0 {
+				t.Fatalf("%s must not fail on silent timer while connection stays open, got failStreak=%d", svc, streak)
+			}
+			if got := s.orderedCandidates(meta, false)[0].Name(); got != "US-1" {
+				t.Fatalf("%s must keep US-1 pinned during LLM thinking, got %q", svc, got)
+			}
+
+			// UDP: same behavior during open session.
+			pc := newSmartPacketConn(&fakePacketConn{}, s, "US-1", meta, time.Now(), 0).(*smartPacketConn)
+			if _, err := pc.WriteTo([]byte("ping"), nil); err != nil {
+				t.Fatalf("WriteTo failed: %v", err)
+			}
+			time.Sleep(70 * time.Millisecond)
+			s.mu.RLock()
+			streakUDP := s.states["US-1"].failStreak
+			s.mu.RUnlock()
+			if streakUDP != 0 {
+				t.Fatalf("%s UDP must not fail on silent timer, got failStreak=%d", svc, streakUDP)
+			}
+			_ = pc.Close()
+
+			// Closing unanswered past smartUnansweredMinWait MUST still record failure.
+			sc.firstWriteNano.Store(time.Now().Add(-smartUnansweredMinWait - 10*time.Millisecond).UnixNano())
+			_ = sc.Close()
+			s.mu.RLock()
+			streakAfterClose := s.states["US-1"].failStreak
+			s.mu.RUnlock()
+			if streakAfterClose != 1 {
+				t.Fatalf("%s must still fail when closed unanswered, got failStreak=%d", svc, streakAfterClose)
+			}
+		})
+	}
+
+	t.Run("youtube keeps silent timeout active", func(t *testing.T) {
+		s := newTestSmartWithProxies(newFakeProxy("YT-1", 80))
+		s.service = "youtube"
+		sc := newSmartConn(&fakeConn{}, s, "YT-1", &C.Metadata{Host: "youtube.com"}, time.Now(), 0).(*smartConn)
+		defer sc.Close()
+		if _, err := sc.Write([]byte("GET /")); err != nil {
+			t.Fatalf("write failed: %v", err)
+		}
+		time.Sleep(70 * time.Millisecond)
+		s.mu.RLock()
+		st := s.states["YT-1"]
+		streak := 0
+		if st != nil {
+			streak = st.failStreak
+		}
+		s.mu.RUnlock()
+		if streak != 1 {
+			t.Fatalf("youtube must keep 3s silent timeout active, got failStreak=%d", streak)
+		}
+	})
+}
+
+func TestSmartAIServiceSkipsSlowTransferAndAllowsImmediateReaderReplaceable(t *testing.T) {
+	for _, svc := range []string{"openai", "google-gemini"} {
+		t.Run(svc, func(t *testing.T) {
+			a := newFakeProxy("US-1", 80)
+			b := newFakeProxy("US-2", 140)
+			s := newTestSmartWithProxies(a, b)
+			s.service = svc
+			meta := &C.Metadata{Host: "chatgpt.com"}
+
+			s.reportLatency("US-1", meta, 80)
+			s.reportTransfer("US-1", meta, 400, 0)
+			s.reportTransfer("US-1", meta, 9000, 0)
+			s.reportTransfer("US-1", meta, 9500, 0)
+
+			if got := s.orderedCandidates(meta, false)[0].Name(); got != "US-1" {
+				t.Fatalf("%s must not switch away on slow LLM generation stream, got %q", svc, got)
+			}
+
+			sc := newSmartConn(&fakeConn{readData: []byte("tok")}, s, "US-1", meta, time.Now(), 0).(*smartConn)
+			defer sc.Close()
+			if _, err := sc.Read(make([]byte, 3)); err != nil {
+				t.Fatalf("read failed: %v", err)
+			}
+			if !sc.ReaderReplaceable() {
+				t.Fatalf("%s smartConn should become reader-replaceable immediately after first byte", svc)
+			}
+		})
+	}
+
+	t.Run("youtube switches on repeated slow 1 MiB transfers", func(t *testing.T) {
+		a := newFakeProxy("YT-Slow", 80)
+		b := newFakeProxy("YT-Alt", 140)
+		s := newTestSmartWithProxies(a, b)
+		s.service = "youtube"
+		meta := &C.Metadata{Host: "googlevideo.com"}
+
+		s.reportLatency("YT-Slow", meta, 80)
+		s.reportTransfer("YT-Slow", meta, 300, 0)
+		s.reportTransfer("YT-Slow", meta, 3500, 0)
+		s.reportTransfer("YT-Slow", meta, 3800, 0)
+
+		if got := s.orderedCandidates(meta, false)[0].Name(); got != "YT-Alt" {
+			t.Fatalf("youtube must switch away after repeated slow transfers, got %q", got)
+		}
+	})
+}
+
+func TestSmartServiceProbeRanksAvoidedMembersLast(t *testing.T) {
+	ClearAvoidedProxies()
+	defer ClearAvoidedProxies()
+
+	// 5 very fast avoided nodes + 10 slower non-avoided nodes (total 15 > serviceProbeBatch 12).
+	var proxies []C.Proxy
+	for i := 0; i < 5; i++ {
+		name := fmt.Sprintf("Avoided-%02d", i)
+		proxies = append(proxies, newFakeProxy(name, uint16(20+i)))
+		AvoidProxy(name)
+	}
+	for i := 0; i < 10; i++ {
+		proxies = append(proxies, newFakeProxy(fmt.Sprintf("Usable-%02d", i), uint16(120+i*5)))
+	}
+
+	s := newTestSmartWithProxies(proxies...)
+	s.service = "openai"
+	s.mu.Lock()
+	selected, _ := s.selectServiceProbeMembersLocked(s.Proxies(), time.Now())
+	s.mu.Unlock()
+
+	if len(selected) != serviceProbeBatch {
+		t.Fatalf("expected %d probe targets, got %d", serviceProbeBatch, len(selected))
+	}
+	// First 10 slots must all go to non-avoided candidates; remaining 2 slots backfill avoided ones.
+	for i := 0; i < 10; i++ {
+		if IsProxyAvoided(selected[i].Name()) {
+			t.Fatalf("non-avoided candidate must precede avoided member at slot %d: %v", i, names(selected))
+		}
+	}
+	for i := 10; i < 12; i++ {
+		if !IsProxyAvoided(selected[i].Name()) {
+			t.Fatalf("expected avoided member backfill at slot %d: %v", i, names(selected))
+		}
+	}
+}
