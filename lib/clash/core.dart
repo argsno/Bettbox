@@ -251,6 +251,7 @@ class ClashCore {
     String? ageSecretKey,
     bool expandProviders = false,
     bool refresh = false,
+    bool nodeDns = false,
   }) async {
     final res = await clashInterface.exportConfig(
       await appPath.getProfilePath(id),
@@ -260,6 +261,7 @@ class ClashCore {
           ? await appPath.getProvidersDirPath(id)
           : null,
       refresh: refresh,
+      nodeDns: nodeDns,
     );
     if (res.isError) {
       throw res.message;
@@ -412,9 +414,6 @@ class ClashCore {
 
   Future<bool> checkDialerUdp(String name) async =>
       await clashInterface.checkDialerUdp(name);
-
-  Future<List<String>> getDialerDependents(String groupName) async =>
-      await clashInterface.getDialerDependents(groupName);
 
   void resetConnections() {
     _forget(clashInterface.resetConnections(), 'resetConnections');

@@ -22,6 +22,7 @@ import 'package:bett_box/widgets/scroll.dart';
 import 'package:bett_box/widgets/sheet.dart';
 import 'package:bett_box/widgets/text.dart';
 import 'package:bett_box/widgets/delay_animation_dialog.dart';
+import 'package:bett_box/widgets/wallpaper.dart';
 import 'package:code_forge/code_forge.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +45,6 @@ const _optionIcons = {
   '过滤非地区节点': Icons.public_off,
   '其他节点': Icons.location_off,
   '生成流媒体组': Icons.smart_display,
-  '禁用内核QUIC流量': Icons.block,
   '优先连接IPv6节点': Icons.looks_6_outlined,
 };
 
@@ -73,9 +73,7 @@ processScriptOptions(Map<String, dynamic> data, Script script) {
   }
   if (script.customOptions != null) {
     script.customOptions!.forEach((k, v) {
-      if (k == '屏蔽内核QUIC流量' && options.containsKey('禁用内核QUIC流量')) {
-        options['禁用内核QUIC流量'] = v;
-      } else if (options.containsKey(k)) {
+      if (options.containsKey(k)) {
         options[k] = v;
       }
     });
@@ -142,7 +140,7 @@ Future<void> showScriptOtherOptions(
   );
 }
 
-class ScriptsView extends ConsumerStatefulWidget {
+class ScriptsView extends ConsumerStatefulWidget with WallpaperProfilesTarget {
   const ScriptsView({super.key});
 
   @override
@@ -774,11 +772,13 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
   @override
   Widget build(BuildContext context) {
     return CommonScaffold(
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          _handleImport();
-        },
-        child: AppIcon(Icons.add),
+      floatingActionButton: WallpaperFab(
+        child: FloatingActionButton(
+          onPressed: () {
+            _handleImport();
+          },
+          child: AppIcon(Icons.add),
+        ),
       ),
       actions: [
         IconButton(
@@ -937,7 +937,8 @@ class _ScriptImportOptionsDialog extends StatelessWidget {
   }
 }
 
-class _ScriptCustomOptionsSheet extends ConsumerStatefulWidget {
+class _ScriptCustomOptionsSheet extends ConsumerStatefulWidget
+    with WallpaperProfilesTarget {
   final SheetType type;
   final Script script;
   final Future<void> Function(Map<String, bool> options)? onSave;
@@ -1386,7 +1387,8 @@ Future<void> showGroupSwitchOptions(
   );
 }
 
-class _GroupSwitchOptionsSheet extends ConsumerStatefulWidget {
+class _GroupSwitchOptionsSheet extends ConsumerStatefulWidget
+    with WallpaperProfilesTarget {
   final SheetType type;
   final String profileId;
 

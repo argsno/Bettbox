@@ -25,6 +25,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
+	adapterProvider "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/observable"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/common/yaml"
@@ -32,12 +33,14 @@ import (
 	"github.com/metacubex/mihomo/component/geodata"
 	"github.com/metacubex/mihomo/component/iface"
 	"github.com/metacubex/mihomo/component/mmdb"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/updater"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	"github.com/metacubex/mihomo/log"
 	mihomoNtp "github.com/metacubex/mihomo/ntp/ntp"
@@ -294,6 +297,10 @@ func orderedGroupNames(proxies map[string]constant.Proxy) []string {
 }
 
 func marshalProxies(proxies map[string]constant.Proxy) ([]byte, error) {
+	return marshalProxiesAt(proxies, currentGroupsChangeSeq())
+}
+
+func marshalProxiesAt(proxies map[string]constant.Proxy, seq uint64) ([]byte, error) {
 	groupNames := orderedGroupNames(proxies)
 	payload := proxiesPayload{
 		Names:   make([]string, 0, len(proxies)),
@@ -350,7 +357,7 @@ func marshalProxies(proxies map[string]constant.Proxy) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	rememberGroupNows(nows)
+	rememberGroupNowsAt(nows, seq, true)
 	return data, nil
 }
 
@@ -360,7 +367,8 @@ func handleGetProxies() string {
 	if !isInit {
 		return ""
 	}
-	bytes, err := marshalProxies(tunnel.Proxies())
+	seq := currentGroupsChangeSeq()
+	bytes, err := marshalProxiesAt(tunnel.Proxies(), seq)
 	if err != nil {
 		log.Errorln("[APP] marshal proxies error: %v", err)
 		return ""
@@ -629,12 +637,6 @@ func dialerDependents(groupName string) []string {
 	}
 	slices.Sort(names)
 	return names
-}
-
-func handleGetDialerDependents(groupName string) []string {
-	runLock.Lock()
-	defer runLock.Unlock()
-	return dialerDependents(groupName)
 }
 
 func handleCloseGroupConnections(groupName string) bool {
@@ -1087,6 +1089,10 @@ func handleGetMode() string {
 
 func handleSetState(params string) {
 	_ = json.Unmarshal([]byte(params), state.CurrentState)
+	tunnel.SetBlockQUIC(
+		state.CurrentState.VpnProps.DisableQuic,
+		state.CurrentState.VpnProps.DisableQuicBypassDirect,
+	)
 	toolbox.ConfigureTrafficStats(
 		state.CurrentState.TrafficStats,
 		state.CurrentState.CurrentProfileName,
@@ -1141,7 +1147,14 @@ func handleExportConfig(params *ExportConfigParams) error {
 			return err
 		}
 	}
-	bytes, err := json.Marshal(rawCfg)
+	exported := struct {
+		*config.RawConfig
+		NodeDns *nodeDnsExport `json:"x-node-dns,omitempty"`
+	}{RawConfig: rawCfg}
+	if params.NodeDns {
+		exported.NodeDns = deriveNodeDns(&rawCfg.DNS, rawCfg.Hosts, rawCfg.Proxy).export()
+	}
+	bytes, err := json.Marshal(exported)
 	if err != nil {
 		return err
 	}
@@ -1292,6 +1305,75 @@ func walkYamlScalars(node *yamlv3.Node, visit func(*yamlv3.Node)) {
 }
 
 func encodeYamlNode(root *yamlv3.Node) ([]byte, error) {
+	var restore []string
+	type replacedKey struct {
+		mapping *yamlv3.Node
+		index   int
+		key     *yamlv3.Node
+	}
+	var replaced []replacedKey
+	defer func() {
+		for _, item := range replaced {
+			item.mapping.Content[item.index] = item.key
+		}
+	}()
+	prefix := "__bettbox_key_"
+	walkYamlScalars(root, func(node *yamlv3.Node) {
+		for strings.Contains(node.Value, prefix) {
+			prefix += "_"
+		}
+	})
+	var replaceLongKeys func(node *yamlv3.Node) error
+	replaceLongKeys = func(node *yamlv3.Node) error {
+		if node.Kind == yamlv3.MappingNode {
+			for i := 0; i+1 < len(node.Content); i += 2 {
+				key := node.Content[i]
+				if key.Kind != yamlv3.ScalarNode || len(key.Value) <= 128 {
+					continue
+				}
+				rendered, err := encodeYamlScalar(key)
+				if err != nil {
+					return err
+				}
+				if strings.Contains(rendered, "\n") {
+					continue
+				}
+				placeholder := fmt.Sprintf("%s%d__", prefix, len(restore)/2)
+				restore = append(restore, placeholder, rendered)
+				replaced = append(replaced, replacedKey{node, i, key})
+				node.Content[i] = &yamlv3.Node{
+					Kind:  yamlv3.ScalarNode,
+					Tag:   "!!str",
+					Value: placeholder,
+				}
+			}
+		}
+		for _, child := range node.Content {
+			if err := replaceLongKeys(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := replaceLongKeys(root); err != nil {
+		return nil, err
+	}
+	out, err := encodeYamlDocument(root)
+	if err != nil || len(restore) == 0 {
+		return out, err
+	}
+	return []byte(strings.NewReplacer(restore...).Replace(string(out))), nil
+}
+
+func encodeYamlScalar(node *yamlv3.Node) (string, error) {
+	out, err := encodeYamlDocument(node)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+func encodeYamlDocument(root *yamlv3.Node) ([]byte, error) {
 	var out strings.Builder
 	encoder := yamlv3.NewEncoder(&out)
 	encoder.SetIndent(2)
@@ -1333,7 +1415,16 @@ func marshalYamlNode(root *yamlv3.Node) ([]byte, error) {
 		restore = append(restore, string(next), string(char))
 		next++
 	}
+	originals := map[*yamlv3.Node]string{}
+	defer func() {
+		for node, value := range originals {
+			node.Value = value
+		}
+	}()
 	walkYamlScalars(root, func(node *yamlv3.Node) {
+		if _, ok := originals[node]; !ok {
+			originals[node] = node.Value
+		}
 		node.Value = strings.Map(func(char rune) rune {
 			if placeholder, ok := placeholders[char]; ok {
 				return placeholder
@@ -1430,6 +1521,7 @@ func handleSuspend(mode int) bool {
 		})
 		resetOverlays(tunnel.Proxies(), tunnel.Providers())
 		closeIdleOutbounds(tunnel.Proxies(), tunnel.Providers())
+		cachefile.FlushPendingFakeIP()
 
 		freeCoreMemory(true)
 		currentSuspendMode = 1
@@ -1441,6 +1533,7 @@ func handleSuspend(mode int) bool {
 		log.Infoln("[APP] Doze suspend mode enabled")
 		pauseHealthChecks()
 		closeIdleOutbounds(tunnel.Proxies(), tunnel.Providers())
+		cachefile.FlushPendingFakeIP()
 		toolbox.SuspendTrafficStats(true)
 		freeCoreMemory(true)
 		currentSuspendMode = 2
@@ -1495,6 +1588,13 @@ func init() {
 			value = int32(delay)
 		}
 		pushDelay(Delay{Url: url, Name: name, Value: value})
+	}
+	route.SwitchProxiesCallback = func(string, string) {
+		notifyGroupsChanged()
+	}
+	route.StateChangedCallback = notifyGroupsChanged
+	adapterProvider.OnProxiesUpdated = func(string) {
+		notifyGroupsChanged()
 	}
 	statistic.DefaultRequestNotify = func(c statistic.Tracker) {
 		info := c.Info()

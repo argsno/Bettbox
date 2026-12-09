@@ -338,7 +338,6 @@ const _$ActionMethodEnumMap = {
   ActionMethod.resetConnections: 'resetConnections',
   ActionMethod.closeConnection: 'closeConnection',
   ActionMethod.closeGroupConnections: 'closeGroupConnections',
-  ActionMethod.getDialerDependents: 'getDialerDependents',
   ActionMethod.checkDialerUdp: 'checkDialerUdp',
   ActionMethod.getExternalProviders: 'getExternalProviders',
   ActionMethod.getExternalProvider: 'getExternalProvider',

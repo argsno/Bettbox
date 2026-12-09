@@ -16,10 +16,14 @@ import 'item.dart';
 
 enum _ConnectionsTab { active, closed, all }
 
-class ConnectionsView extends ConsumerStatefulWidget {
+class ConnectionsView extends ConsumerStatefulWidget
+    implements WallpaperTarget {
   final bool respectCurrentPage;
 
   const ConnectionsView({super.key, this.respectCurrentPage = true});
+
+  @override
+  WallpaperPage get wallpaperPage => WallpaperPage.connections;
 
   @override
   ConsumerState<ConnectionsView> createState() => _ConnectionsViewState();
@@ -41,7 +45,8 @@ class _ConnectionsViewState extends ConsumerState<ConnectionsView>
   bool get _isForeground {
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     return lifecycleState == null ||
-        lifecycleState == AppLifecycleState.resumed;
+        lifecycleState == AppLifecycleState.resumed ||
+        (system.isAndroid && lifecycleState == AppLifecycleState.inactive);
   }
 
   @override

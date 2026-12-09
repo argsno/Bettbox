@@ -37,6 +37,7 @@ type ExportConfigParams struct {
 	ExpandProviders bool   `json:"expand-providers"`
 	ProvidersPath   string `json:"providers-path"`
 	Refresh         bool   `json:"refresh"`
+	NodeDns         bool   `json:"node-dns"`
 }
 
 type InitParams struct {
@@ -139,7 +140,6 @@ const (
 	resetConnectionsMethod               Method = "resetConnectionsMethod"
 	closeConnectionMethod                Method = "closeConnection"
 	closeGroupConnectionsMethod          Method = "closeGroupConnections"
-	getDialerDependentsMethod            Method = "getDialerDependents"
 	checkDialerUDPMethod                 Method = "checkDialerUdp"
 	getExternalProvidersMethod           Method = "getExternalProviders"
 	getExternalProviderMethod            Method = "getExternalProvider"

@@ -200,7 +200,7 @@ class _BindingEditor extends StatelessWidget {
   }
 }
 
-class EditNodeView extends ConsumerStatefulWidget {
+class EditNodeView extends ConsumerStatefulWidget with WallpaperProfilesTarget {
   final ProxyNode? node;
   final ValueNotifier<bool> ready;
 
@@ -699,8 +699,7 @@ class EditNodeViewState extends ConsumerState<EditNodeView> {
                   landing: landing,
                   groups: [
                     for (final group in groups)
-                      if (group.type == GroupType.Selector &&
-                          group.name != GroupName.GLOBAL.name)
+                      if (group.name != GroupName.GLOBAL.name)
                         group.name,
                   ],
                   onPickFront: _handlePickFront,

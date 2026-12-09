@@ -130,14 +130,14 @@ void main() {
     }
   });
 
-  test('generated groups fall back to the bundled test url', () async {
+  test('generated groups fall back to the built-in test url', () async {
     final config = await generate({'自动选择': true, '智能选择': true});
     final checked = groups(
       config,
     ).where((group) => group.containsKey('empty-fallback')).toList();
     expect(checked, isNotEmpty);
     for (final group in checked.where((group) => group['name'] != '直连')) {
-      expect(group['url'], 'http://www.msftncsi.com/ncsi.txt');
+      expect(group['url'], 'http://www.google.com/blank.html');
       expect(group['expected-status'], isNull);
     }
   });
