@@ -173,6 +173,7 @@ class _TestUrlDialog extends ConsumerWidget {
                 ref
                     .read(appSettingProvider.notifier)
                     .updateState((state) => state.copyWith(testUrl: url));
+                globalState.appController.applyProfileDebounce();
                 if (context.mounted) {
                   Navigator.of(context, rootNavigator: true).pop();
                 }
@@ -207,6 +208,7 @@ class _TestUrlDialog extends ConsumerWidget {
                 notifier.updateState(
                   (state) => state.copyWith(testUrl: customUrl),
                 );
+                globalState.appController.applyProfileDebounce();
               }
             },
           ),

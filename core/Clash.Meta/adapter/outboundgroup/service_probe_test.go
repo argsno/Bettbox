@@ -20,6 +20,9 @@ func TestNormalizeServiceName(t *testing.T) {
 		"google-gemini":  "google-gemini",
 		"youtube":        "youtube",
 		"YouTube":        "youtube",
+		" youtube-music": "youtube-music",
+		"YouTube Music":  "youtube-music",
+		"ytmusic":        "youtube-music",
 		"google-youtube": "youtube",
 	}
 	for input, want := range cases {
@@ -253,6 +256,77 @@ func TestEvaluateYouTubePage(t *testing.T) {
 	forbidden := evaluateServiceResponse(preset, 403, "https://www.youtube.com/premium", "")
 	if !forbidden.known || !forbidden.blocked {
 		t.Fatalf("a 403 page must count as unusable, got %+v", forbidden)
+	}
+}
+
+func TestEvaluateYouTubeMusicPage(t *testing.T) {
+	preset := servicePresets["youtube-music"]
+	if preset.post == nil || preset.pageURL == "" {
+		t.Fatal("the preset must probe the JSON endpoint and keep the page fallback")
+	}
+
+	// Google answers a refusal with HTTP 200 and a language-independent icon; the
+	// localized copy changes with hl, so the marker is the verdict.
+	refused := evaluateServiceMarkers(preset, 200,
+		`{"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":`+
+			`{"content":{"sectionListRenderer":{"contents":[{"itemSectionRenderer":{"contents":[`+
+			`{"messageRenderer":{"text":{"runs":[{"text":"你所在的国家/地区还不能使用 YouTube Music"}]},`+
+			`"icon":{"iconType":"MUSIC_UNAVAILABLE"}}}]}}]}}}}]}},`+
+			`"responseContext":{"visitorData":"Cgt4bXk4c0FhS1dpSSiv-N_YBjIKCgJDThIEGgAgTA%3D%3D"}}`)
+	if !refused.known || !refused.blocked {
+		t.Fatalf("a MUSIC_UNAVAILABLE answer must be blocked, got %+v", refused)
+	}
+
+	// The allowed answer is a full home payload; the region inside it never
+	// decides anything (measured US and HK egresses were refused).
+	allowed := evaluateServiceMarkers(preset, 200,
+		`{"responseContext":{"visitorData":"CgJVUw"},`+
+			`"contents":{"singleColumnBrowseResultsRenderer":{"tabs":[]}}}`)
+	if !allowed.known || allowed.blocked {
+		t.Fatalf("a home payload must be usable, got %+v", allowed)
+	}
+
+	// A retired client version answers 400/404 with no marker: undecidable, so
+	// the member keeps its ranking and the page fallback gets a turn.
+	for _, status := range []int{400, 404} {
+		drift := evaluateServiceMarkers(preset, status,
+			`{"error":{"code":404,"message":"Requested entity was not found."}}`)
+		if drift.known {
+			t.Fatalf("a %d answer must stay undecidable, got %+v", status, drift)
+		}
+	}
+
+	blank := evaluateServiceMarkers(preset, 200, "<html>consent</html>")
+	if blank.known {
+		t.Fatalf("an answer without markers must stay undecidable, got %+v", blank)
+	}
+
+	rateLimited := evaluateServiceMarkers(preset, 429, "")
+	if rateLimited.known {
+		t.Fatalf("a 429 answer is undecidable, got %+v", rateLimited)
+	}
+}
+
+func TestEvaluateYouTubeMusicPageFallback(t *testing.T) {
+	preset := servicePresets["youtube-music"]
+
+	// The page contract is the fallback for a retired JSON client: the shell
+	// carries ytcfg ~5 KB in, the refusal page carries none.
+	usable := evaluateServiceResponse(preset, 200, preset.pageURL,
+		`<title>YouTube Music</title>{"INNERTUBE_CONTEXT_GL":"US"} ytcfg.set(`)
+	if !usable.known || usable.blocked {
+		t.Fatalf("an app shell must be usable, got %+v", usable)
+	}
+
+	refused := evaluateServiceResponse(preset, 200, preset.pageURL,
+		"<title>YouTube Music is not available in your area</title>")
+	if !refused.known || !refused.blocked {
+		t.Fatalf("the not-available page must be blocked, got %+v", refused)
+	}
+
+	other := evaluateServiceResponse(preset, 200, preset.pageURL, "<html>consent</html>")
+	if other.known {
+		t.Fatalf("a page without the app shell must stay undecidable, got %+v", other)
 	}
 }
 

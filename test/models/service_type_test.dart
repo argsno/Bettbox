@@ -40,6 +40,13 @@ void main() {
           case HtmlRegionProbe probe:
             expect(probe.url, isNotEmpty, reason: type.key);
             expect(probe.regionPatterns, isNotEmpty, reason: type.key);
+          case InnerTubeProbe probe:
+            expect(probe.host, isNot(contains('/')), reason: type.key);
+            expect(probe.path, startsWith('/'), reason: type.key);
+            expect(probe.requestBody, isNotEmpty, reason: type.key);
+            expect(probe.blockedMarkers, isNotEmpty, reason: type.key);
+            expect(probe.usableMarkers, isNotEmpty, reason: type.key);
+            expect(probe.fallback, isNotNull, reason: '${type.key} 需要页面兜底');
         }
       }
     });
@@ -87,6 +94,19 @@ void main() {
       );
     });
 
+    test('YouTube Music 走 InnerTube 探测且保留页面兜底', () {
+      final type = serviceTypeByKey['youtube-music']!;
+      expect(type.platform, MediaPlatform.youtubemusic);
+      expect(type.category, RouteCategory.streaming);
+      expect(type.sets, contains('geosite:youtube'));
+
+      final probe = type.probe as InnerTubeProbe;
+      expect(probe.blockedMarkers, contains('MUSIC_UNAVAILABLE'));
+      expect(probe.usableMarkers, contains('singleColumnBrowseResultsRenderer'));
+      expect(probe.fallback!.usablePhrases, contains('ytcfg'));
+      expect(probe.fallback!.url, 'https://music.youtube.com/');
+    });
+
     test('地区黑名单与内核 service_probe.go 一致', () {
       final source = File(
         'core/Clash.Meta/adapter/outboundgroup/service_probe.go',
@@ -107,6 +127,8 @@ void main() {
       expect(goRegions('openai'), openaiBlockedRegions);
       expect(goRegions('google-gemini'), geminiBlockedRegions);
       expect(goRegions('youtube'), youtubeBlockedRegions);
+      // YouTube Music 不按地区判：内核 preset 也必须留空。
+      expect(goRegions('youtube-music'), isEmpty);
     });
 
     test('规则集在 routing.json 里都存在', () {

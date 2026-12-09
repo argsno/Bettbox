@@ -1157,6 +1157,7 @@ class AppController {
         ? await ManagedScript.script(
             _ref.read(managedSettingProvider),
             nodeNames: _ref.read(nodesProvider).regionNodeNames,
+            testUrl: _ref.read(appSettingProvider).testUrl,
           )
         : _ref.read(scriptStateProvider).findScript(profile.scriptId);
     final perSubscriptionGroups = script?.customOptions?['每订阅一个分组'] ?? false;
