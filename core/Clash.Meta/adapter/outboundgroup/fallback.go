@@ -104,20 +104,33 @@ func (f *Fallback) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 
 func (f *Fallback) findAliveProxy(touch bool) C.Proxy {
 	proxies := f.GetProxies(touch)
-	for _, proxy := range proxies {
-		if len(f.selected) == 0 {
-			if proxy.AliveForTestUrl(f.testUrl) {
-				return proxy
-			}
-		} else {
+	if len(f.selected) != 0 {
+		for _, proxy := range proxies {
 			if proxy.Name() == f.selected {
 				if proxy.AliveForTestUrl(f.testUrl) {
 					return proxy
-				} else {
-					f.selected = ""
 				}
+				f.selected = ""
+				break
 			}
 		}
+	}
+
+	var avoidedAlive C.Proxy
+	for _, proxy := range proxies {
+		if !proxy.AliveForTestUrl(f.testUrl) {
+			continue
+		}
+		if IsProxyAvoided(proxy.Name()) {
+			if avoidedAlive == nil {
+				avoidedAlive = proxy
+			}
+			continue
+		}
+		return proxy
+	}
+	if avoidedAlive != nil {
+		return avoidedAlive
 	}
 
 	return proxies[0]

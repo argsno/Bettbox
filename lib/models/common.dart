@@ -400,6 +400,7 @@ abstract class SmartMemberInfo with _$SmartMemberInfo {
     @Default(false) bool blocked,
     @Default('') String region,
     @Default(false) bool cooling,
+    @Default(false) bool avoided,
   }) = _SmartMemberInfo;
 
   factory SmartMemberInfo.fromJson(Map<String, Object?> json) =>

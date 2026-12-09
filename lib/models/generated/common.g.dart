@@ -216,6 +216,7 @@ _SmartMemberInfo _$SmartMemberInfoFromJson(Map<String, dynamic> json) =>
       blocked: json['blocked'] as bool? ?? false,
       region: json['region'] as String? ?? '',
       cooling: json['cooling'] as bool? ?? false,
+      avoided: json['avoided'] as bool? ?? false,
     );
 
 Map<String, dynamic> _$SmartMemberInfoToJson(_SmartMemberInfo instance) =>
@@ -225,6 +226,7 @@ Map<String, dynamic> _$SmartMemberInfoToJson(_SmartMemberInfo instance) =>
       'blocked': instance.blocked,
       'region': instance.region,
       'cooling': instance.cooling,
+      'avoided': instance.avoided,
     };
 
 _SmartGroupInfo _$SmartGroupInfoFromJson(Map<String, dynamic> json) =>

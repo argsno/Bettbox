@@ -781,3 +781,18 @@ class IconSets extends _$IconSets {
     await IconSetStore.instance.write(next);
   }
 }
+
+class AvoidedProxiesNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const <String>{};
+
+  set value(Set<String> next) {
+    if (state.length == next.length && state.containsAll(next)) return;
+    state = Set<String>.unmodifiable(next);
+  }
+}
+
+final avoidedProxiesProvider =
+    NotifierProvider<AvoidedProxiesNotifier, Set<String>>(
+      AvoidedProxiesNotifier.new,
+    );

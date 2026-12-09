@@ -15,11 +15,18 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart';
 
 @visibleForTesting
-List<Group> buildGroups(String proxiesRaw) {
+({List<Group> groups, Set<String> avoided}) buildProxiesSnapshot(
+  String proxiesRaw,
+) {
   final decoded = json.decode(proxiesRaw);
-  if (decoded is! Map) return [];
+  if (decoded is! Map) {
+    return (groups: const <Group>[], avoided: const <String>{});
+  }
   final names = (decoded['names'] as List? ?? const []).cast<String>();
   final types = (decoded['types'] as List? ?? const []).cast<String>();
+  final avoided = (decoded['avoided'] as List? ?? const [])
+      .whereType<String>()
+      .toSet();
   final rawGroups = (decoded['groups'] as List? ?? const [])
       .whereType<Map<dynamic, dynamic>>()
       .toList();
@@ -28,7 +35,7 @@ List<Group> buildGroups(String proxiesRaw) {
       if (group['now'] case final String now) group['name'] as String: now,
   };
   final members = <int, Proxy>{};
-  return [
+  final groups = [
     for (final group in rawGroups)
       if (GroupTypeExtension.getGroupType(group['type'] as String? ?? '')
           case final type?)
@@ -56,6 +63,12 @@ List<Group> buildGroups(String proxiesRaw) {
           ],
         ),
   ];
+  return (groups: groups, avoided: avoided);
+}
+
+@visibleForTesting
+List<Group> buildGroups(String proxiesRaw) {
+  return buildProxiesSnapshot(proxiesRaw).groups;
 }
 
 class ClashCore {
@@ -290,14 +303,37 @@ class ClashCore {
     return await clashInterface.setupConfig(setupParams);
   }
 
-  Future<List<Group>> getProxiesGroups() async {
+  Future<({List<Group> groups, Set<String> avoided})>
+  getProxiesSnapshot() async {
     final proxiesRaw = await clashInterface.getProxies();
-    if (proxiesRaw.isEmpty) return [];
-    return Isolate.run<List<Group>>(() => buildGroups(proxiesRaw));
+    if (proxiesRaw.isEmpty) {
+      return (groups: const <Group>[], avoided: const <String>{});
+    }
+    return Isolate.run(() => buildProxiesSnapshot(proxiesRaw));
+  }
+
+  Future<List<Group>> getProxiesGroups() async {
+    final snapshot = await getProxiesSnapshot();
+    return snapshot.groups;
   }
 
   FutureOr<String> changeProxy(ChangeProxyParams changeProxyParams) async {
     return await clashInterface.changeProxy(changeProxyParams);
+  }
+
+  Future<Set<String>> getAvoidedProxies() async {
+    final raw = await clashInterface.getAvoidedProxies();
+    if (raw.isEmpty) return const {};
+    final decoded = json.decode(raw);
+    if (decoded is! List) return const {};
+    return decoded.whereType<String>().toSet();
+  }
+
+  Future<void> setProxyAvoided(String proxyName, bool avoided) async {
+    final err = await clashInterface.setProxyAvoided(proxyName, avoided);
+    if (err.isNotEmpty) {
+      throw Exception(err);
+    }
   }
 
   Future<Mode> getMode() async {

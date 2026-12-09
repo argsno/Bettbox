@@ -33,6 +33,7 @@ final class HtmlRegionProbe extends ServiceProbe {
     this.blockedRegions = const {},
     this.blockedPaths = const [],
     this.unavailablePhrases = const [],
+    this.usablePhrases = const [],
     this.limitedPhrases = const [],
     this.maxBody = 256 * 1024,
   });
@@ -51,11 +52,49 @@ final class HtmlRegionProbe extends ServiceProbe {
   /// 页面含这些短语（小写匹配）即判不可用。
   final List<String> unavailablePhrases;
 
+  /// 页面必须包含其中之一才算可用；留空表示「没被上面几条判死就是可用」。
+  /// 留空时，同意页/浏览器过旧页这类无关 200 页会被误判成可用。
+  final List<String> usablePhrases;
+
   /// 页面含这些短语时只判受限，不影响视频播放，例如缺少 Premium。
   final List<String> limitedPhrases;
 
   /// 最多读取的响应体字节数；0 表示读到流结束。Gemini 的地区字段在页面后段。
   final int maxBody;
+}
+
+/// InnerTube JSON 探测：向服务的官方 web 客户端接口发一次 POST，按响应里的
+/// 标记判定，不解析本地化文案。
+final class InnerTubeProbe extends ServiceProbe {
+  const InnerTubeProbe({
+    required this.host,
+    required this.path,
+    required this.requestBody,
+    required this.blockedMarkers,
+    required this.usableMarkers,
+    this.maxBody = 4096,
+    this.fallback,
+  });
+
+  final String host;
+
+  /// 含 key 与 `prettyPrint=false` 的完整路径。
+  final String path;
+
+  /// 常量 JSON 请求体（客户端名/版本/语言/browseId）。
+  final String requestBody;
+
+  /// 命任一即判不可用，例如 `MUSIC_UNAVAILABLE`（语言无关）。
+  final List<String> blockedMarkers;
+
+  /// 命任一即判可用，例如 `singleColumnBrowseResultsRenderer`。
+  final List<String> usableMarkers;
+
+  /// 最多读取的响应体字节数：两种结果都在 1 KB 内就能判定。
+  final int maxBody;
+
+  /// 接口改版（400/404）时的页面兜底。
+  final HtmlRegionProbe? fallback;
 }
 
 /// 一个分流类型：同时描述分流规则集和该服务的连通性判定。
@@ -223,6 +262,18 @@ const serviceTypes = <ServiceType>[
       ],
     ),
   ),
+  // 与 YouTube 共用 geosite：音乐域名本来就落在 YouTube 分流组里，只是可用性
+  // 判定不同（视频正常、音乐被拒），所以 YouTube 组里额外派生一个按音乐探测排序的
+  // 智能子组，解锁面板也用这份探测单独显示一行。
+  ServiceType(
+    key: 'youtube-music',
+    name: 'YouTube Music',
+    icon: 'YouTubeMusic.svg',
+    platform: MediaPlatform.youtubemusic,
+    category: RouteCategory.streaming,
+    sets: ['geosite:youtube'],
+    probe: youTubeMusicProbe,
+  ),
 ];
 
 final Map<String, ServiceType> serviceTypeByKey = Map.unmodifiable({
@@ -232,3 +283,28 @@ final Map<String, ServiceType> serviceTypeByKey = Map.unmodifiable({
 final Map<MediaPlatform, ServiceType> serviceTypeByPlatform = Map.unmodifiable({
   for (final type in serviceTypes) type.platform: type,
 });
+
+/// YouTube Music 的判定只看 Google 自己的响应：实测同一出口
+/// www.youtube.com 正常而 music 仍被拒，且地区报 US 也被拒，
+/// 所以这里不设地区黑名单、也不由地区反推状态。
+const youTubeMusicRegionPatterns = [
+  r'"INNERTUBE_CONTEXT_GL"\s*:\s*"([A-Z]{2})"',
+];
+
+const youTubeMusicProbe = InnerTubeProbe(
+  host: 'music.youtube.com',
+  path:
+      '/youtubei/v1/browse?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8&prettyPrint=false',
+  requestBody:
+      '{"context":{"client":{"clientName":"WEB_REMIX",'
+      '"clientVersion":"1.20241127.01.00","hl":"en"}},"browseId":"FEmusic_home"}',
+  blockedMarkers: ['MUSIC_UNAVAILABLE'],
+  usableMarkers: ['singleColumnBrowseResultsRenderer'],
+  fallback: HtmlRegionProbe(
+    url: 'https://music.youtube.com/',
+    regionPatterns: youTubeMusicRegionPatterns,
+    usablePhrases: ['ytcfg'],
+    unavailablePhrases: ['youtube music is not available in your area'],
+    maxBody: 40 * 1024,
+  ),
+);

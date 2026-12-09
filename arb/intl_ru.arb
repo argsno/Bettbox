@@ -1324,6 +1324,8 @@
   "iconCount": "Значков: {count}",
   "lockProxy": "Закрепить узел",
   "unlockProxy": "Открепить",
+  "avoidProxy": "Избегать в автогруппах",
+  "unavoidProxy": "Снять избегание",
   "addRegion": "Добавить регион",
   "regionName": "Название региона",
   "regionRegex": "Регулярное выражение",

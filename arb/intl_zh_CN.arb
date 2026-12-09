@@ -1320,6 +1320,8 @@
   "iconCount": "{count} 个图标",
   "lockProxy": "锁定节点",
   "unlockProxy": "解除锁定",
+  "avoidProxy": "在自动组中避让",
+  "unavoidProxy": "取消避让",
   "addRegion": "添加地区",
   "regionName": "国家名称",
   "regionRegex": "匹配正则",

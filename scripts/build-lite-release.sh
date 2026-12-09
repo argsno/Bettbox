@@ -173,6 +173,16 @@ print_summary() {
 build_platform() {
   local platform="$1"
   log "构建 $platform（arm64 / lite / $ENV_NAME）"
+  if [ "$platform" = android ]; then
+    # setup.dart --arch 只重编目标 ABI，而 Gradle 会把 libclash/android 下所有 ABI
+    # 复制进 jniLibs 并逐个编译 core.cpp；遗留 ABI 的旧 libmeta.h 与当前 core 的
+    # 导出接口不一致时 CMake 会直接报 undeclared identifier。先把全部 ABI 刷一遍。
+    log "刷新 Android 全部 ABI 的核心"
+    dart setup.dart android --out core --env "$ENV_NAME"
+    # CMake 在 configure 时决定某个 ABI 是否链接 libmeta，缓存不跟随 jniLibs 变化；
+    # 清掉，避免沿用之前只含部分 ABI 的配置。
+    rm -rf android/core/.cxx
+  fi
   dart setup.dart "$platform" --arch arm64 --env "$ENV_NAME"
 }
 

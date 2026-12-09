@@ -1320,6 +1320,8 @@
   "iconCount": "{count} 個のアイコン",
   "lockProxy": "ノードを固定",
   "unlockProxy": "固定を解除",
+  "avoidProxy": "自動グループで回避",
+  "unavoidProxy": "回避を解除",
   "addRegion": "地域を追加",
   "regionName": "国/地域名",
   "regionRegex": "マッチング正規表現",

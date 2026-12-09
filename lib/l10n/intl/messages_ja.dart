@@ -387,6 +387,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoStickyHeader": MessageLookupByLibrary.simpleMessage("展開を固定"),
     "autoUpdate": MessageLookupByLibrary.simpleMessage("自動更新"),
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自動更新間隔（分）"),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage("自動グループで回避"),
     "back": MessageLookupByLibrary.simpleMessage("戻る"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage("背景ウォーターマーク"),
     "backup": MessageLookupByLibrary.simpleMessage("バックアップ"),
@@ -2288,6 +2289,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "現在のプロファイルを更新できません",
     ),
     "unauthorized": MessageLookupByLibrary.simpleMessage("未認証"),
+    "unavoidProxy": MessageLookupByLibrary.simpleMessage("回避を解除"),
     "undo": MessageLookupByLibrary.simpleMessage("元に戻す"),
     "unifiedDelay": MessageLookupByLibrary.simpleMessage("レイテンシの統一"),
     "unifiedDelayDesc": MessageLookupByLibrary.simpleMessage(

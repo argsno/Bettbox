@@ -11209,6 +11209,26 @@ class AppLocalizations {
     return Intl.message('Unlock', name: 'unlockProxy', desc: '', args: []);
   }
 
+  /// `Avoid in Automatic Groups`
+  String get avoidProxy {
+    return Intl.message(
+      'Avoid in Automatic Groups',
+      name: 'avoidProxy',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Stop Avoiding`
+  String get unavoidProxy {
+    return Intl.message(
+      'Stop Avoiding',
+      name: 'unavoidProxy',
+      desc: '',
+      args: [],
+    );
+  }
+
   /// `Add Region`
   String get addRegion {
     return Intl.message('Add Region', name: 'addRegion', desc: '', args: []);

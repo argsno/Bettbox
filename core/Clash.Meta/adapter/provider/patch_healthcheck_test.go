@@ -177,3 +177,21 @@ func TestHealthCheckCompileOptionFilterConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestHealthCheckPeriodicBatchSelectorOnlyAppliesToPeriodicChecks(t *testing.T) {
+	proxies := newTestProxies(20)
+	url := "https://example.com/generate_204"
+	hc := newTestHealthCheck(t, proxies, url)
+	hc.SetPeriodicBatchSelector(func(candidates []C.Proxy, _ string) []C.Proxy {
+		return candidates[:5]
+	})
+
+	manual := hc.selectBatch(url, nil, 0)
+	if len(manual) != 20 {
+		t.Fatalf("manual check (reuse=0) must test all 20 proxies, got %d", len(manual))
+	}
+	periodic := hc.selectBatch(url, nil, time.Minute)
+	if len(periodic) != 5 {
+		t.Fatalf("periodic check (reuse>0) must use custom selector subset of 5, got %d", len(periodic))
+	}
+}

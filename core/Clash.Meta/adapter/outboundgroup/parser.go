@@ -153,11 +153,7 @@ func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, provide
 		// select don't need auto health check
 		if groupOption.Type != "select" && groupOption.Type != "relay" {
 			if groupOption.Interval == 0 {
-				if groupOption.Type == "smart" {
-					groupOption.Interval = 600
-				} else {
-					groupOption.Interval = 300
-				}
+				groupOption.Interval = 300
 			}
 		}
 

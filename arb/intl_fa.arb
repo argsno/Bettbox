@@ -1320,6 +1320,8 @@
   "iconCount": "{count} آیکون",
   "lockProxy": "قفل کردن گره",
   "unlockProxy": "باز کردن قفل",
+  "avoidProxy": "پرهیز در گروه‌های خودکار",
+  "unavoidProxy": "لغو پرهیز",
   "addRegion": "افزودن منطقه",
   "regionName": "نام منطقه",
   "regionRegex": "عبارت باقاعده منطبق",

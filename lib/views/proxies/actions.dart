@@ -35,6 +35,7 @@ Future<void> showProxyActions(
   required Proxy proxy,
   required String? testUrl,
   required bool locked,
+  bool avoided = false,
   required bool coreRunning,
   Group? proxyGroup,
   String proxyGroupSelected = '',
@@ -103,6 +104,25 @@ Future<void> showProxyActions(
           appController.updateCurrentSelectedMap(groupName, next);
           appController.changeProxyDebounce(groupName, next);
         },
+      ),
+    if (groupType.isAutomatic)
+      PopupMenuItemData(
+        icon: avoided
+            ? Icons.check_circle_outline_rounded
+            : Icons.block_rounded,
+        label: avoided
+            ? appLocalizations.unavoidProxy
+            : appLocalizations.avoidProxy,
+        onPressed: coreRunning
+            ? () {
+                unawaited(
+                  globalState.appController.setProxyAvoided(
+                    proxy.name,
+                    !avoided,
+                  ),
+                );
+              }
+            : null,
       ),
   ];
   await showContextMenu(

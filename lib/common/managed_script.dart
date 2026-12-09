@@ -71,6 +71,18 @@ String? routeIconAsset(String? url) {
   return '$_routeIconAssetDir$icon';
 }
 
+/// Status code a group's `expected-status` should pin for this test URL. Groups
+/// that leave it empty accept any response, so a captive portal's 302 or an
+/// injected page counts as a healthy node. Only the generate_204 and Apple
+/// success endpoints are pinned: a custom URL keeps the permissive default, or
+/// an unexpected status would mark every member dead.
+int? expectedStatusOfTestUrl(String url) {
+  final value = url.trim().toLowerCase();
+  if (value.contains('generate_204')) return 204;
+  if (value.endsWith('success.html')) return 200;
+  return null;
+}
+
 final _prefixStart = RegExp(r'[\p{L}\p{N}]', unicode: true);
 final _prefixPattern = RegExp(
   r'^(?:\p{Script=Han}{1,2}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+)',
@@ -597,10 +609,15 @@ class ManagedScript {
     String? raw,
     bool bundled = false,
     List<String> nodeNames = const [],
+    String? testUrl,
   }) async {
     final source = raw ?? (bundled ? await readBundled() : await read(props));
     final (:routes, :deps) = await _routesAndDeps(props);
+    final url = testUrl?.trim() ?? '';
+    final status = url.isEmpty ? null : expectedStatusOfTestUrl(url);
     final prelude = [
+      if (url.isNotEmpty) 'const bettboxTestUrl = ${jsonEncode(url)};',
+      if (status != null) 'const bettboxTestStatus = $status;',
       if (routes.isNotEmpty) 'const bettboxRoutes = ${jsonEncode(routes)};',
       if (deps.isNotEmpty) 'const bettboxRuleDeps = ${jsonEncode(deps)};',
       if (props.regions case final regions?)

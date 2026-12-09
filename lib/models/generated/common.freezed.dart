@@ -4051,7 +4051,7 @@ as String?,
 /// @nodoc
 mixin _$SmartMemberInfo {
 
- int get score; bool get verified; bool get blocked; String get region; bool get cooling;
+ int get score; bool get verified; bool get blocked; String get region; bool get cooling; bool get avoided;
 /// Create a copy of SmartMemberInfo
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -4065,20 +4065,20 @@ $SmartMemberInfoCopyWith<SmartMemberInfo> get copyWith => _$SmartMemberInfoCopyW
 @override
 bool operator ==(Object other) {
   final _this = this as SmartMemberInfo;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is SmartMemberInfo&&(identical(other.score, _this.score) || other.score == _this.score)&&(identical(other.verified, _this.verified) || other.verified == _this.verified)&&(identical(other.blocked, _this.blocked) || other.blocked == _this.blocked)&&(identical(other.region, _this.region) || other.region == _this.region)&&(identical(other.cooling, _this.cooling) || other.cooling == _this.cooling));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is SmartMemberInfo&&(identical(other.score, _this.score) || other.score == _this.score)&&(identical(other.verified, _this.verified) || other.verified == _this.verified)&&(identical(other.blocked, _this.blocked) || other.blocked == _this.blocked)&&(identical(other.region, _this.region) || other.region == _this.region)&&(identical(other.cooling, _this.cooling) || other.cooling == _this.cooling)&&(identical(other.avoided, _this.avoided) || other.avoided == _this.avoided));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
   final _this = this as SmartMemberInfo;
-  return Object.hash(runtimeType,_this.score,_this.verified,_this.blocked,_this.region,_this.cooling);
+  return Object.hash(runtimeType,_this.score,_this.verified,_this.blocked,_this.region,_this.cooling,_this.avoided);
 }
 
 @override
 String toString() {
   final _this = this as SmartMemberInfo;
-  return 'SmartMemberInfo(score: ${_this.score}, verified: ${_this.verified}, blocked: ${_this.blocked}, region: ${_this.region}, cooling: ${_this.cooling})';
+  return 'SmartMemberInfo(score: ${_this.score}, verified: ${_this.verified}, blocked: ${_this.blocked}, region: ${_this.region}, cooling: ${_this.cooling}, avoided: ${_this.avoided})';
 }
 
 
@@ -4089,7 +4089,7 @@ abstract mixin class $SmartMemberInfoCopyWith<$Res>  {
   factory $SmartMemberInfoCopyWith(SmartMemberInfo value, $Res Function(SmartMemberInfo) _then) = _$SmartMemberInfoCopyWithImpl;
 @useResult
 $Res call({
- int score, bool verified, bool blocked, String region, bool cooling
+ int score, bool verified, bool blocked, String region, bool cooling, bool avoided
 });
 
 
@@ -4106,13 +4106,14 @@ class _$SmartMemberInfoCopyWithImpl<$Res>
 
 /// Create a copy of SmartMemberInfo
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? score = null,Object? verified = null,Object? blocked = null,Object? region = null,Object? cooling = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? score = null,Object? verified = null,Object? blocked = null,Object? region = null,Object? cooling = null,Object? avoided = null,}) {
   return _then(SmartMemberInfo(
 score: null == score ? _self.score : score // ignore: cast_nullable_to_non_nullable
 as int,verified: null == verified ? _self.verified : verified // ignore: cast_nullable_to_non_nullable
 as bool,blocked: null == blocked ? _self.blocked : blocked // ignore: cast_nullable_to_non_nullable
 as bool,region: null == region ? _self.region : region // ignore: cast_nullable_to_non_nullable
 as String,cooling: null == cooling ? _self.cooling : cooling // ignore: cast_nullable_to_non_nullable
+as bool,avoided: null == avoided ? _self.avoided : avoided // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }
@@ -4198,10 +4199,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int score,  bool verified,  bool blocked,  String region,  bool cooling)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int score,  bool verified,  bool blocked,  String region,  bool cooling,  bool avoided)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _SmartMemberInfo() when $default != null:
-return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling);case _:
+return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling,_that.avoided);case _:
   return orElse();
 
 }
@@ -4219,10 +4220,10 @@ return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cool
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int score,  bool verified,  bool blocked,  String region,  bool cooling)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int score,  bool verified,  bool blocked,  String region,  bool cooling,  bool avoided)  $default,) {final _that = this;
 switch (_that) {
 case _SmartMemberInfo():
-return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling);case _:
+return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling,_that.avoided);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -4239,10 +4240,10 @@ return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cool
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int score,  bool verified,  bool blocked,  String region,  bool cooling)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int score,  bool verified,  bool blocked,  String region,  bool cooling,  bool avoided)?  $default,) {final _that = this;
 switch (_that) {
 case _SmartMemberInfo() when $default != null:
-return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling);case _:
+return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cooling,_that.avoided);case _:
   return null;
 
 }
@@ -4254,7 +4255,7 @@ return $default(_that.score,_that.verified,_that.blocked,_that.region,_that.cool
 @JsonSerializable()
 
 class _SmartMemberInfo implements SmartMemberInfo {
-  const _SmartMemberInfo({this.score = 0, this.verified = false, this.blocked = false, this.region = '', this.cooling = false});
+  const _SmartMemberInfo({this.score = 0, this.verified = false, this.blocked = false, this.region = '', this.cooling = false, this.avoided = false});
   factory _SmartMemberInfo.fromJson(Map<String, dynamic> json) => _$SmartMemberInfoFromJson(json);
 
 @override@JsonKey() final  int score;
@@ -4262,6 +4263,7 @@ class _SmartMemberInfo implements SmartMemberInfo {
 @override@JsonKey() final  bool blocked;
 @override@JsonKey() final  String region;
 @override@JsonKey() final  bool cooling;
+@override@JsonKey() final  bool avoided;
 
 /// Create a copy of SmartMemberInfo
 /// with the given fields replaced by the non-null parameter values.
@@ -4276,18 +4278,18 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SmartMemberInfo&&(identical(other.score, score) || other.score == score)&&(identical(other.verified, verified) || other.verified == verified)&&(identical(other.blocked, blocked) || other.blocked == blocked)&&(identical(other.region, region) || other.region == region)&&(identical(other.cooling, cooling) || other.cooling == cooling));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _SmartMemberInfo&&(identical(other.score, score) || other.score == score)&&(identical(other.verified, verified) || other.verified == verified)&&(identical(other.blocked, blocked) || other.blocked == blocked)&&(identical(other.region, region) || other.region == region)&&(identical(other.cooling, cooling) || other.cooling == cooling)&&(identical(other.avoided, avoided) || other.avoided == avoided));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
 int get hashCode {
-    return Object.hash(runtimeType,score,verified,blocked,region,cooling);
+    return Object.hash(runtimeType,score,verified,blocked,region,cooling,avoided);
 }
 
 @override
 String toString() {
-    return 'SmartMemberInfo(score: $score, verified: $verified, blocked: $blocked, region: $region, cooling: $cooling)';
+    return 'SmartMemberInfo(score: $score, verified: $verified, blocked: $blocked, region: $region, cooling: $cooling, avoided: $avoided)';
 }
 
 
@@ -4298,7 +4300,7 @@ abstract mixin class _$SmartMemberInfoCopyWith<$Res> implements $SmartMemberInfo
   factory _$SmartMemberInfoCopyWith(_SmartMemberInfo value, $Res Function(_SmartMemberInfo) _then) = __$SmartMemberInfoCopyWithImpl;
 @override @useResult
 $Res call({
- int score, bool verified, bool blocked, String region, bool cooling
+ int score, bool verified, bool blocked, String region, bool cooling, bool avoided
 });
 
 
@@ -4315,13 +4317,14 @@ class __$SmartMemberInfoCopyWithImpl<$Res>
 
 /// Create a copy of SmartMemberInfo
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? score = null,Object? verified = null,Object? blocked = null,Object? region = null,Object? cooling = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? score = null,Object? verified = null,Object? blocked = null,Object? region = null,Object? cooling = null,Object? avoided = null,}) {
   return _then(_SmartMemberInfo(
 score: null == score ? _self.score : score // ignore: cast_nullable_to_non_nullable
 as int,verified: null == verified ? _self.verified : verified // ignore: cast_nullable_to_non_nullable
 as bool,blocked: null == blocked ? _self.blocked : blocked // ignore: cast_nullable_to_non_nullable
 as bool,region: null == region ? _self.region : region // ignore: cast_nullable_to_non_nullable
 as String,cooling: null == cooling ? _self.cooling : cooling // ignore: cast_nullable_to_non_nullable
+as bool,avoided: null == avoided ? _self.avoided : avoided // ignore: cast_nullable_to_non_nullable
 as bool,
   ));
 }

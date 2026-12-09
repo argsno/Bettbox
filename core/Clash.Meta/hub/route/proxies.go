@@ -24,6 +24,8 @@ var (
 func proxyRouter() http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", getProxies)
+	r.Get("/avoided", getAvoidedProxies)
+	r.Put("/avoided", setAvoidedProxies)
 
 	r.Route("/{name}", func(r chi.Router) {
 		r.Use(parseProxyName, findProxyByName)
@@ -31,6 +33,8 @@ func proxyRouter() http.Handler {
 		r.Get("/delay", getProxyDelay)
 		r.Put("/", updateProxy)
 		r.Delete("/", unfixedProxy)
+		r.Post("/avoid", avoidProxy)
+		r.Delete("/avoid", unavoidProxy)
 	})
 	return r
 }
@@ -157,4 +161,37 @@ func unfixedProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	render.Status(r, http.StatusBadRequest)
 	render.JSON(w, r, ErrBadRequest)
+}
+
+func getAvoidedProxies(w http.ResponseWriter, r *http.Request) {
+	render.JSON(w, r, render.M{
+		"avoided": outboundgroup.AvoidedProxies(),
+	})
+}
+
+func setAvoidedProxies(w http.ResponseWriter, r *http.Request) {
+	req := struct {
+		Proxies []string `json:"proxies"`
+	}{}
+	if err := render.DecodeJSON(r.Body, &req); err != nil {
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, ErrBadRequest)
+		return
+	}
+	outboundgroup.SetAvoidedProxies(req.Proxies)
+	render.JSON(w, r, render.M{
+		"avoided": outboundgroup.AvoidedProxies(),
+	})
+}
+
+func avoidProxy(w http.ResponseWriter, r *http.Request) {
+	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+	outboundgroup.AvoidProxy(proxy.Name())
+	render.NoContent(w, r)
+}
+
+func unavoidProxy(w http.ResponseWriter, r *http.Request) {
+	proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+	outboundgroup.UnavoidProxy(proxy.Name())
+	render.NoContent(w, r)
 }

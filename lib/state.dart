@@ -870,6 +870,7 @@ class GlobalState {
           ? await ManagedScript.script(
               config.managedProps,
               nodeNames: config.nodes.regionNodeNames,
+              testUrl: config.appSetting.testUrl,
             )
           : config.scriptProps.scriptOf(profile);
       if (script == null) return '';
@@ -915,6 +916,7 @@ class GlobalState {
         config.managedProps,
         bundled: true,
         nodeNames: config.nodes.regionNodeNames,
+        testUrl: config.appSetting.testUrl,
       );
       return await writeScriptedConfig(profile, fallback, managed: true);
     } catch (e) {

@@ -69,6 +69,10 @@ mixin ClashInterface {
 
   FutureOr<String> changeProxy(ChangeProxyParams changeProxyParams);
 
+  FutureOr<String> getAvoidedProxies();
+
+  FutureOr<String> setProxyAvoided(String proxyName, bool avoided);
+
   Future<bool> startListener();
 
   Future<bool> stopListener();
@@ -551,6 +555,19 @@ abstract class ClashHandlerInterface with ClashInterface {
     return invoke<String>(
       method: ActionMethod.changeProxy,
       data: json.encode(changeProxyParams),
+    );
+  }
+
+  @override
+  FutureOr<String> getAvoidedProxies() {
+    return invoke<String>(method: ActionMethod.getAvoidedProxies);
+  }
+
+  @override
+  FutureOr<String> setProxyAvoided(String proxyName, bool avoided) {
+    return invoke<String>(
+      method: ActionMethod.setProxyAvoided,
+      data: json.encode({'proxy-name': proxyName, 'avoided': avoided}),
     );
   }
 

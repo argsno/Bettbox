@@ -236,10 +236,12 @@ func TestSmartSocketRTTAndJitterPenalty(t *testing.T) {
 	}
 }
 
-func TestSmartConnReplaceableAfterFirstWriteAndRead(t *testing.T) {
+func TestSmartConnReplaceableAfterFirstWriteAndFirstMegabyte(t *testing.T) {
 	s := newTestSmart()
-	conn := &fakeConn{readData: []byte("pong")}
+	payload := make([]byte, smartTransferSampleBytes+16)
+	conn := &fakeConn{readData: payload}
 	sc := newSmartConn(conn, s, "A", &C.Metadata{Host: "fast.example.com"}, time.Now(), 0).(*smartConn)
+	defer sc.Close()
 
 	if sc.WriterReplaceable() || sc.ReaderReplaceable() {
 		t.Fatalf("fresh smartConn must not be replaceable before first write/read")
@@ -253,8 +255,18 @@ func TestSmartConnReplaceableAfterFirstWriteAndRead(t *testing.T) {
 	if _, err := sc.Read(make([]byte, 4)); err != nil {
 		t.Fatalf("read failed: %v", err)
 	}
+	if sc.ReaderReplaceable() {
+		t.Fatalf("reader must remain attached until the first 1 MiB transfer sample finishes")
+	}
+	buf := make([]byte, 64<<10)
+	for !sc.ReaderReplaceable() {
+		n, err := sc.Read(buf)
+		if n == 0 || err != nil {
+			t.Fatalf("expected reader to become replaceable after 1 MiB, n=%d err=%v", n, err)
+		}
+	}
 	if !sc.ReaderReplaceable() || !sc.WriterReplaceable() {
-		t.Fatalf("after first read and write, both directions must be replaceable")
+		t.Fatalf("after first write and 1 MiB read, both directions must be replaceable")
 	}
 }
 
@@ -313,7 +325,7 @@ func TestScanServiceBodyStreamingWindow(t *testing.T) {
 	// Place region marker across a 32KB chunk boundary.
 	padding := strings.Repeat("a", serviceBodyChunk-5)
 	body := padding + `,2,1,200,"USA"` + strings.Repeat("b", 1024*1024)
-	region, unavail, err := scanServiceBody(preset, strings.NewReader(body))
+	region, unavail, _, err := scanServiceBody(preset, strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("scanServiceBody error: %v", err)
 	}
@@ -323,7 +335,7 @@ func TestScanServiceBodyStreamingWindow(t *testing.T) {
 
 	// Unavailable phrase across a chunk boundary must be caught.
 	unavailBody := strings.Repeat("x", serviceBodyChunk-8) + "Not Supported In Your Country" + strings.Repeat("y", 1024)
-	_, unavail, err = scanServiceBody(preset, strings.NewReader(unavailBody))
+	_, unavail, _, err = scanServiceBody(preset, strings.NewReader(unavailBody))
 	if err != nil {
 		t.Fatalf("scanServiceBody error: %v", err)
 	}
@@ -461,7 +473,7 @@ func BenchmarkSmartSelectDialCandidates200(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _, _ = s.selectDialCandidates(meta, false, false)
+		_, _, _, _ = s.selectDialCandidates(meta, false, false)
 	}
 }
 
@@ -491,7 +503,7 @@ func BenchmarkScanServiceBodyGemini(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		region, unavail, err := scanServiceBody(preset, strings.NewReader(page))
+		region, unavail, _, err := scanServiceBody(preset, strings.NewReader(page))
 		if err != nil || unavail || region != "USA" {
 			b.Fatalf("unexpected result: region=%q unavail=%t err=%v", region, unavail, err)
 		}

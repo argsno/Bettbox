@@ -100,6 +100,12 @@ func (bp *baseProvider) RegisterHealthCheckTask(url string, expectedStatus utils
 	bp.healthCheck.registerHealthCheckTask(url, expectedStatus, filter, interval)
 }
 
+func (bp *baseProvider) SetPeriodicBatchSelector(fn func(candidates []C.Proxy, url string) []C.Proxy) {
+	if bp.healthCheck != nil {
+		bp.healthCheck.SetPeriodicBatchSelector(fn)
+	}
+}
+
 func (bp *baseProvider) setProxies(proxies []C.Proxy) {
 	bp.mutex.Lock()
 	defer bp.mutex.Unlock()

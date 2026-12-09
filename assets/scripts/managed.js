@@ -345,8 +345,29 @@ const baseRuleProviders = {
   },
 };
 
+// 测速地址由 App 注入（设置 → 测速 URL），同时带上该端点的固定状态码：组不写
+// expected-status 时任何响应都算通，门户劫持页和 405 也会被当成健康节点。未注入时
+// 退回 mihomo 传统的 ncsi 地址，保持旧行为。
+const testUrlOption = (() => {
+  const url = typeof bettboxTestUrl === 'string' ? bettboxTestUrl.trim() : '';
+  if (!url) return { url: 'http://www.msftncsi.com/ncsi.txt' };
+  const option = { url };
+  if (typeof bettboxTestStatus === 'number') {
+    option['expected-status'] = bettboxTestStatus;
+  }
+  return option;
+})();
+
+// 换掉探测地址的组（如直连组用国内地址）不能继承 App 测速端点的状态码：
+// dns.alidns.com 返回 404，收紧成 204 会让直连组全员判死。
+const withTestUrl = (baseOption, url) => {
+  const option = { ...baseOption, url };
+  if (url !== testUrlOption.url) delete option['expected-status'];
+  return option;
+};
+
 const groupBaseOption = {
-  url: 'http://www.msftncsi.com/ncsi.txt',
+  ...testUrlOption,
   'max-failed-times': 3,
   'empty-fallback': 'REJECT',
 };
@@ -367,7 +388,7 @@ const urlTestBaseOption = {
   hidden: true,
 };
 
-// smart 组（proxies 方式）由解析器固定 600s 重测间隔，interval 无效；tolerance 被忽略，
+// smart 组默认 300s 重测间隔（>12 成员时常规周期仅抽测最常用 + 最久未测子集），tolerance 被忽略，
 // 因此单独定义。lazy 显式开启：无人使用的 smart 组不再周期重测，与 url-test 组一致，
 // 闲置时探测侧也完全静默。
 const smartBaseOption = {
@@ -436,6 +457,10 @@ const serviceConfigs = [
     baseOption: selectBaseOption,
     // 内置分流项直接带上服务键，开启「智能选择」后同样派生子组。
     service: 'youtube',
+    // 音乐与视频的可用性判定会不一致（实测同一出口视频正常、音乐被拒）。内核一个
+    // smart 组只能按一个 service 排序，所以再派生一个音乐子组挂在本组里，由用户在
+    // 本组内选择；两者共用 geosite:youtube，音乐域名不需要单独的规则。
+    extraServices: [{ name: 'YouTube Music', service: 'youtube-music' }],
     providers: {
       youtube: {
         ...ruleProviderCommonDomain,
@@ -1268,13 +1293,19 @@ const groupOrderKeys = (() => {
   return keys;
 })();
 
+// 派生 smart 子组名 → 所属分流项名。extraServices 的子组名不以父组名开头，
+// 排序时无法从自身名反推父组，因此在生成时记下。
+const smartParentByName = new Map();
+
 function sortByGroupOrder(services) {
   if (!groupOrderKeys) return services;
 
   const keyOf = (svc) => {
     // 分流项派生的 smart 子组必须排在父组之前，否则内核解析父组时找不到它；
     // 用户保存的顺序里可能正好有同名项，因此按父组名取顺序而不是按自身名。
-    const name = svc.service ? svc.name.replace(/-智能选择$/, '') : svc.name;
+    const name =
+      smartParentByName.get(svc.name) ??
+      (svc.service ? svc.name.replace(/-智能选择$/, '') : svc.name);
     return (
       groupOrderKeys.get(name) ??
       groupOrderKeys.get(name.replace(/-(?:自动选择|智能选择)$/, '')) ??
@@ -1408,9 +1439,8 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     };
 
     const directGroup = {
-      ...selectBaseOption,
+      ...withTestUrl(selectBaseOption, directTestUrl),
       name: '直连',
-      url: directTestUrl,
       'default-selected': '🇨🇳 直连 | IPv4优先',
       proxies: directProxies.map((p) => p.name),
       icon: `${iconBaseUrl}flag/China.svg`,
@@ -1488,31 +1518,45 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
     // 命中已知服务的分流项在开启「智能选择」后附带一个 smart 子组，由内核按服务
     // 连通性把不可用节点排到后面。自定义分流项在 buildCustomServices 里已经拿到
     // smartName；内置分流项（如 YouTube）在这里补上，并让先占用的名字优先。
+    const smartSubgroups = [];
+    const claimSmartName = (name, service) => {
+      if (reservedNames.has(name)) return null;
+      reservedNames.add(name);
+      smartSubgroups.push({ name, service });
+      return name;
+    };
     let serviceSmartName = svc.smartName ?? null;
-    if (
-      !serviceSmartName &&
+    if (serviceSmartName) {
+      smartSubgroups.push({ name: serviceSmartName, service: svc.service });
+    } else if (
       svc.service &&
       !svc.includeAll &&
       !svc.reject &&
       ruleOptionsEnable['智能选择'] &&
       allProxiesNames.length
     ) {
-      const derived = `${svc.name}-智能选择`;
-      if (!reservedNames.has(derived)) {
-        serviceSmartName = derived;
-        reservedNames.add(derived);
+      serviceSmartName = claimSmartName(`${svc.name}-智能选择`, svc.service);
+    }
+    if (ruleOptionsEnable['智能选择'] && allProxiesNames.length) {
+      // 一个 smart 组只能挂一个 service 探测，所以每种判定各派生一个子组，由用户
+      // 在本组内选择用哪一个。
+      for (const extra of svc.extraServices || []) {
+        const name = claimSmartName(`${extra.name}-智能选择`, extra.service);
+        if (name) smartParentByName.set(name, svc.name);
       }
     }
-    if (serviceSmartName) {
+    for (const subgroup of smartSubgroups) {
       // pin 由「智能选择整组固定」决定：group=整组一条记忆固定单节点，site=按站点分别记忆。
       functionalGroups.push({
         ...smartBaseOption,
-        name: serviceSmartName,
-        service: svc.service,
+        name: subgroup.name,
+        service: subgroup.service,
         pin: ruleOptionsEnable['智能选择整组固定'] ? 'group' : 'site',
         proxies: [...allProxiesNames],
       });
-      groupProxies = [serviceSmartName, ...groupProxies];
+    }
+    if (smartSubgroups.length) {
+      groupProxies = [...smartSubgroups.map((group) => group.name), ...groupProxies];
     }
 
     const defaultCandidates = Array.isArray(svc.defaultSelected)
@@ -1533,9 +1577,8 @@ function buildFunctionalGroups(filteredProxies, generatedRegionGroups) {
   }
 
   const directGroup = {
-    ...selectBaseOption,
+    ...withTestUrl(selectBaseOption, directTestUrl),
     name: '直连',
-    url: directTestUrl,
     'default-selected': '🇨🇳 直连 | IPv4优先',
     proxies: directProxies.map((p) => p.name),
     icon: `${iconBaseUrl}flag/China.svg`,

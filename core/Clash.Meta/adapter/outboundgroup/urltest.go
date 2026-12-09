@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/callback"
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/singledo"
@@ -27,6 +28,7 @@ type URLTest struct {
 	disableUDP     bool
 	fastNode       C.Proxy
 	fastSingle     *singledo.Single[C.Proxy]
+	avoidVer       atomic.Uint64
 }
 
 func (u *URLTest) Now() string {
@@ -101,6 +103,9 @@ func (u *URLTest) healthCheck() {
 }
 
 func (u *URLTest) fast(touch bool) C.Proxy {
+	if cur := AvoidVersion(); u.avoidVer.Swap(cur) != cur {
+		u.fastSingle.Reset()
+	}
 	u.forgetUnmeasuredPick()
 	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
 		proxies := u.GetProxies(touch)
@@ -118,10 +123,15 @@ func (u *URLTest) fast(touch bool) C.Proxy {
 
 		fast := proxies[0]
 		minDelay := fast.LastDelayForTestUrl(u.testUrl)
+		var unavoidableFast C.Proxy
+		var unavoidableMinDelay uint16
 		fastNotExist := true
 
-		for _, proxy := range proxies[1:] {
-			if u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
+		for i, proxy := range proxies {
+			if i > 0 && u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
+				fastNotExist = false
+			}
+			if i == 0 && u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
 				fastNotExist = false
 			}
 
@@ -130,18 +140,27 @@ func (u *URLTest) fast(touch bool) C.Proxy {
 			}
 
 			delay := proxy.LastDelayForTestUrl(u.testUrl)
-			if delay < minDelay {
+			if !IsProxyAvoided(proxy.Name()) {
+				if unavoidableFast == nil || delay < unavoidableMinDelay {
+					unavoidableFast = proxy
+					unavoidableMinDelay = delay
+				}
+			}
+			if i > 0 && delay < minDelay {
 				fast = proxy
 				minDelay = delay
 			}
-
+		}
+		if unavoidableFast != nil {
+			fast = unavoidableFast
 		}
 		if keep := u.keepDeadFastNode(proxies, fast); keep != nil {
 			u.fastNode = keep
 			return keep, nil
 		}
+		fastNodeAvoided := u.fastNode != nil && unavoidableFast != nil && IsProxyAvoided(u.fastNode.Name())
 		// tolerance
-		if u.fastNode == nil || fastNotExist || !u.fastNode.AliveForTestUrl(u.testUrl) || u.fastNode.LastDelayForTestUrl(u.testUrl) > fast.LastDelayForTestUrl(u.testUrl)+u.tolerance {
+		if u.fastNode == nil || fastNotExist || fastNodeAvoided || !u.fastNode.AliveForTestUrl(u.testUrl) || u.fastNode.LastDelayForTestUrl(u.testUrl) > fast.LastDelayForTestUrl(u.testUrl)+u.tolerance {
 			u.fastNode = fast
 		}
 		return u.fastNode, nil

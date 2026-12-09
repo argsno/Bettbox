@@ -444,6 +444,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "فاصله بروزرسانی خودکار (دقیقه)",
     ),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage(
+      "پرهیز در گروه‌های خودکار",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("بازگشت"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "نشان پس‌زمینه",
@@ -2753,6 +2756,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "امکان بروزرسانی پروفایل فعلی وجود ندارد",
     ),
     "unauthorized": MessageLookupByLibrary.simpleMessage("احراز هویت نشده"),
+    "unavoidProxy": MessageLookupByLibrary.simpleMessage("لغو پرهیز"),
     "undo": MessageLookupByLibrary.simpleMessage("واکشی"),
     "unifiedDelay": MessageLookupByLibrary.simpleMessage("تاخیر یکپارچه"),
     "unifiedDelayDesc": MessageLookupByLibrary.simpleMessage(

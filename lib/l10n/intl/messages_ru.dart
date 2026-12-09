@@ -460,6 +460,9 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "Интервал автообновления (минуты)",
     ),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage(
+      "Избегать в автогруппах",
+    ),
     "back": MessageLookupByLibrary.simpleMessage("Назад"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "Фоновые значки",
@@ -2835,6 +2838,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Невозможно обновить текущий профиль",
     ),
     "unauthorized": MessageLookupByLibrary.simpleMessage("Не авторизован"),
+    "unavoidProxy": MessageLookupByLibrary.simpleMessage("Снять избегание"),
     "undo": MessageLookupByLibrary.simpleMessage("Отменить"),
     "unifiedDelay": MessageLookupByLibrary.simpleMessage(
       "Унифицированная задержка",

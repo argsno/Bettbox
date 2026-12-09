@@ -92,6 +92,11 @@ type ChangeProxyParams struct {
 	ProxyName *string `json:"proxy-name"`
 }
 
+type SetProxyAvoidedParams struct {
+	ProxyName string `json:"proxy-name"`
+	Avoided   bool   `json:"avoided"`
+}
+
 type TestDelayParams struct {
 	ProxyName string `json:"proxy-name"`
 	TestUrl   string `json:"test-url"`
@@ -120,6 +125,8 @@ const (
 	updateConfigMethod                   Method = "updateConfig"
 	getProxiesMethod                     Method = "getProxies"
 	changeProxyMethod                    Method = "changeProxy"
+	getAvoidedProxiesMethod              Method = "getAvoidedProxies"
+	setProxyAvoidedMethod                Method = "setProxyAvoided"
 	getTrafficMethod                     Method = "getTraffic"
 	getTrafficSnapshotMethod             Method = "getTrafficSnapshot"
 	resetTrafficMethod                   Method = "resetTraffic"
