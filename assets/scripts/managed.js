@@ -306,7 +306,7 @@ const baseRuleProviders = {
 
 // 测速地址由 App 注入（设置 → 测速 URL），同时带上该端点的固定状态码：组不写
 // expected-status 时任何响应都算通，门户劫持页和 405 也会被当成健康节点。未注入时
-// 退回内置地址，保持旧行为。
+// （如在第三方客户端里直接跑脚本）退回 proxyTestUrl。
 const testUrlOption = (() => {
   const url = typeof bettboxTestUrl === 'string' ? bettboxTestUrl.trim() : '';
   if (!url) return { url: proxyTestUrl };
@@ -317,8 +317,8 @@ const testUrlOption = (() => {
   return option;
 })();
 
-// 换掉探测地址的组（如直连组用国内地址）不能继承 App 测速端点的状态码：
-// dns.alidns.com 返回 404，收紧成 204 会让直连组全员判死。
+// 换掉探测地址的组（如直连组用国内地址）不能继承 App 测速端点的状态码：直连组
+// 打的国内地址不会回 204，收紧成 204 会让它全员判死。
 const withTestUrl = (baseOption, url) => {
   const option = { ...baseOption, url };
   if (url !== testUrlOption.url) delete option['expected-status'];
