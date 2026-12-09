@@ -239,7 +239,11 @@ class _ScriptsViewState extends ConsumerState<ScriptsView> {
     final res = await globalState.appController
         .safeRun<({String? syncedVersion})>(
           () async {
-            final candidate = await ManagedScript.script(props, raw: content);
+            final candidate = await ManagedScript.script(
+              props,
+              raw: content,
+              testUrl: ref.read(appSettingProvider).testUrl,
+            );
             await globalState.validateScript(candidate, managed: true);
             return (syncedVersion: await ManagedScript.save(content));
           },

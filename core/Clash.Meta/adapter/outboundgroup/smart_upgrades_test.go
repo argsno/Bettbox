@@ -325,7 +325,7 @@ func TestScanServiceBodyStreamingWindow(t *testing.T) {
 	// Place region marker across a 32KB chunk boundary.
 	padding := strings.Repeat("a", serviceBodyChunk-5)
 	body := padding + `,2,1,200,"USA"` + strings.Repeat("b", 1024*1024)
-	region, unavail, err := scanServiceBody(preset, strings.NewReader(body))
+	region, unavail, _, err := scanServiceBody(preset, strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("scanServiceBody error: %v", err)
 	}
@@ -335,7 +335,7 @@ func TestScanServiceBodyStreamingWindow(t *testing.T) {
 
 	// Unavailable phrase across a chunk boundary must be caught.
 	unavailBody := strings.Repeat("x", serviceBodyChunk-8) + "Not Supported In Your Country" + strings.Repeat("y", 1024)
-	_, unavail, err = scanServiceBody(preset, strings.NewReader(unavailBody))
+	_, unavail, _, err = scanServiceBody(preset, strings.NewReader(unavailBody))
 	if err != nil {
 		t.Fatalf("scanServiceBody error: %v", err)
 	}
@@ -503,7 +503,7 @@ func BenchmarkScanServiceBodyGemini(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		region, unavail, err := scanServiceBody(preset, strings.NewReader(page))
+		region, unavail, _, err := scanServiceBody(preset, strings.NewReader(page))
 		if err != nil || unavail || region != "USA" {
 			b.Fatalf("unexpected result: region=%q unavail=%t err=%v", region, unavail, err)
 		}

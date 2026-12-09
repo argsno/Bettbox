@@ -614,80 +614,83 @@ class MediaUnlockChecker {
     }
   }
 
-  Future<MediaUnlockResult> checkYouTubeMusic() async {
+  Future<MediaUnlockResult> _checkInnerTube(
+    MediaPlatform platform,
+    InnerTubeProbe probe,
+  ) async {
     final sw = Stopwatch()..start();
-    final dio = _createDio(followRedirects: true);
+    final result = await _tryInnerTube(platform, probe, sw);
+    if (result != null) return result;
+    final fallback = probe.fallback;
+    if (fallback == null) {
+      return MediaUnlockResult(
+        platform: platform,
+        status: MediaUnlockStatus.failed,
+        latency: sw.elapsedMilliseconds,
+      );
+    }
+    // 接口改版（400/404）或响应不是 JSON 时回落到页面法，别把改版当成「被挡」；
+    // 连接失败不走兜底，否则一个死节点要等两倍超时。
+    final fallbackResult = await _checkHtmlRegionPage(platform, fallback);
+    return MediaUnlockResult(
+      platform: platform,
+      status: fallbackResult.status,
+      region: fallbackResult.region,
+      latency: sw.elapsedMilliseconds + (fallbackResult.latency ?? 0),
+    );
+  }
+
+  Future<MediaUnlockResult?> _tryInnerTube(
+    MediaPlatform platform,
+    InnerTubeProbe probe,
+    Stopwatch sw,
+  ) async {
+    final dio = _createDio();
     try {
-      final res = await dio.get<ResponseBody>(
-        'https://music.youtube.com/',
+      final res = await dio.post<ResponseBody>(
+        'https://${probe.host}${probe.path}',
+        data: probe.requestBody,
         options: Options(
           responseType: ResponseType.stream,
-          receiveTimeout: const Duration(seconds: 4),
-          sendTimeout: const Duration(seconds: 4),
+          receiveTimeout: const Duration(seconds: 6),
+          sendTimeout: const Duration(seconds: 6),
           headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-            'Accept-Language': 'en-US,en;q=0.9',
+            'content-type': 'application/json',
+            'origin': 'https://music.youtube.com',
+            'x-youtube-client-name': '67',
           },
         ),
       );
-      final realUrl = res.realUri.toString();
-      if (realUrl.contains('sorry.google.com') ||
-          realUrl.contains('unavailable')) {
-        return MediaUnlockResult(
-          platform: MediaPlatform.youtubemusic,
-          status: MediaUnlockStatus.blocked,
-          latency: sw.elapsedMilliseconds,
-        );
-      }
-
-      final responseBody = res.data;
       final chunks = <int>[];
-      if (responseBody != null) {
+      if (res.data case final data?) {
         try {
-          await for (final chunk in responseBody.stream) {
+          await for (final chunk in data.stream) {
             chunks.addAll(chunk);
-            if (chunks.length >= 150 * 1024) break;
-            final currentStr = utf8.decode(chunks, allowMalformed: true);
-            if (currentStr.contains('"INNERTUBE_CONTEXT_GL"') ||
-                currentStr.contains('"countryCode"') ||
-                currentStr.contains('not available in your') ||
-                currentStr.contains('unavailable in your country')) {
-              break;
-            }
+            if (chunks.length >= probe.maxBody) break;
           }
         } catch (_) {}
       }
-
-      final MediaUnlockStatus status;
-      String? region;
-      if (res.statusCode == 200) {
-        final body = utf8.decode(chunks, allowMalformed: true);
-        final glMatch = RegExp(
-          r'"(?:INNERTUBE_CONTEXT_GL|countryCode|GL)"\s*:\s*"([A-Z]{2})"',
-        ).firstMatch(body);
-        region = glMatch?.group(1);
-
-        if (body.contains('not available in your area') ||
-            body.contains('not available in your country') ||
-            body.contains('unavailable in your country') ||
-            region == 'CN' ||
-            region == 'RU') {
-          status = MediaUnlockStatus.blocked;
-        } else {
-          status = MediaUnlockStatus.unlocked;
-        }
-      } else {
-        status = MediaUnlockStatus.blocked;
-      }
+      final body = utf8.decode(chunks, allowMalformed: true);
+      final status = innerTubeStatusFromBody(
+        body,
+        blockedMarkers: probe.blockedMarkers,
+        usableMarkers: probe.usableMarkers,
+      );
+      if (status == null) return null;
+      final visitor = RegExp(
+        r'"visitorData"\s*:\s*"([^"]+)"',
+      ).firstMatch(body)?.group(1);
+      final rawRegion = decodeVisitorCountry(visitor);
       return MediaUnlockResult(
-        platform: MediaPlatform.youtubemusic,
+        platform: platform,
         status: status,
-        region: region,
+        region: rawRegion != null ? utils.normalizeRegion(rawRegion) : null,
         latency: sw.elapsedMilliseconds,
       );
     } catch (_) {
+      // 连接失败是这次探测的答案（节点不通），不要再用页面法重试一遍。
       return MediaUnlockResult(
-        platform: MediaPlatform.youtubemusic,
+        platform: platform,
         status: MediaUnlockStatus.failed,
         latency: sw.elapsedMilliseconds,
       );
@@ -1057,6 +1060,10 @@ class MediaUnlockChecker {
           (rawRegion != null && probe.blockedRegions.contains(rawRegion));
       final isBlockedPath = probe.blockedPaths.any(lowerUrl.contains);
       final isUnavailable = probe.unavailablePhrases.any(lowerBody.contains);
+      // 需要正向标记的 preset，缺了它说明这是别的 200 页（同意页、浏览器过旧页），
+      // 不是「可用」的答案。
+      final hasUsableMarker = probe.usablePhrases.isEmpty ||
+          probe.usablePhrases.any(lowerBody.contains);
 
       final MediaUnlockStatus status;
       if (res.statusCode != 200 ||
@@ -1064,6 +1071,8 @@ class MediaUnlockChecker {
           isBlockedRegion ||
           isUnavailable) {
         status = MediaUnlockStatus.blocked;
+      } else if (!hasUsableMarker) {
+        status = MediaUnlockStatus.failed;
       } else if (probe.limitedPhrases.any(lowerBody.contains)) {
         status = MediaUnlockStatus.flagged;
       } else {
@@ -1503,6 +1512,7 @@ class MediaUnlockChecker {
         fallbackUrl: probe.fallbackUrl,
       ),
       HtmlRegionProbe probe => _checkHtmlRegionPage(type.platform, probe),
+      InnerTubeProbe probe => _checkInnerTube(type.platform, probe),
     };
   }
 
@@ -1510,7 +1520,10 @@ class MediaUnlockChecker {
     final cancelToken = CancelToken();
     return runZoned(() {
       final checkFuture = switch (platform) {
-        MediaPlatform.openai || MediaPlatform.gemini || MediaPlatform.youtube =>
+        MediaPlatform.openai ||
+        MediaPlatform.gemini ||
+        MediaPlatform.youtube ||
+        MediaPlatform.youtubemusic =>
           _checkServiceType(serviceTypeByPlatform[platform]!),
         MediaPlatform.claude => _checkCloudflareTrace(
           MediaPlatform.claude,
@@ -1543,7 +1556,6 @@ class MediaUnlockChecker {
         ),
         MediaPlatform.netflix => checkNetflix(),
         MediaPlatform.disney => checkDisney(),
-        MediaPlatform.youtubemusic => checkYouTubeMusic(),
         MediaPlatform.spotify => checkSpotify(),
         MediaPlatform.tiktok => checkTikTok(),
         MediaPlatform.bilibili => checkBilibili(),

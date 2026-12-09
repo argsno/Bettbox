@@ -75,6 +75,19 @@ const (
 	serviceProbeGeminiMaxBody = 2 << 20
 )
 
+// servicePOST describes one JSON probe request.
+// serviceProbeUserAgent is what both probe paths send: a bare client gets the
+// "unsupported browser" page instead of the service page.
+const serviceProbeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
+type servicePOST struct {
+	body           string
+	blockedMarkers []string
+	usableMarkers  []string
+	// maxBody caps the read; both answers are decided within this window.
+	maxBody int64
+}
+
 type servicePreset struct {
 	url string
 	// trace reads Cloudflare's /cdn-cgi/trace key=value body; otherwise the body
@@ -87,6 +100,17 @@ type servicePreset struct {
 	// unavailablePhrases mark a 200 page as unusable; matched against the lower
 	// cased body.
 	unavailablePhrases []string
+	// usablePhrases are the positive counterpart: when set, at least one must
+	// appear for a 200 page to count as usable. Without it any page the blocked
+	// rules accept is treated as usable, which turns unrelated error pages
+	// (consent walls, "unsupported browser") into false unlocks.
+	usablePhrases []string
+	// post switches url to an InnerTube JSON endpoint: the verdict comes from
+	// markers in the response body instead of an HTML page.
+	post *servicePOST
+	// pageURL is the HTML fallback used when a JSON probe answers without any
+	// marker, which normally means the pinned client version was retired.
+	pageURL string
 	// maxBody caps the response read; zero means serviceProbeMaxBody.
 	maxBody int64
 	// skipBody judges the member from the status and the final URL only and
@@ -158,6 +182,29 @@ var servicePresets = map[string]servicePreset{
 		},
 		blocked: serviceRegionSet(),
 	},
+	// YouTube Music is refused by Google's own answer, not by country: measured
+	// egresses report US (and Hong Kong ones report CN) and are refused all the
+	// same, while one US datacenter was allowed and another was not. The
+	// browsing endpoint answers 200 in both cases, so the verdict is read from
+	// the language-independent MUSIC_UNAVAILABLE icon.
+	//
+	// When the pinned client version is retired the endpoint answers 400/404 and
+	// no marker shows up; the probe then reads the HTML shell, whose refusal page
+	// is a 200 without ytcfg. A member that matches neither keeps its ranking.
+	"youtube-music": {
+		url:     "https://music.youtube.com/youtubei/v1/browse?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8&prettyPrint=false",
+		maxBody: 16 << 10,
+		post: &servicePOST{
+			body:           `{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20241127.01.00","hl":"en"}},"browseId":"FEmusic_home"}`,
+			blockedMarkers: []string{"MUSIC_UNAVAILABLE"},
+			usableMarkers:  []string{"singleColumnBrowseResultsRenderer"},
+			maxBody:        4 << 10,
+		},
+		pageURL:            "https://music.youtube.com/",
+		usablePhrases:      []string{"ytcfg"},
+		unavailablePhrases: []string{"youtube music is not available in your area"},
+		blocked:            serviceRegionSet(),
+	},
 }
 
 var serviceAliases = map[string]string{
@@ -168,6 +215,10 @@ var serviceAliases = map[string]string{
 	"gemini":         "google-gemini",
 	"youtube":        "youtube",
 	"google-youtube": "youtube",
+	"youtube-music":  "youtube-music",
+	"youtube music":  "youtube-music",
+	"youtube_music":  "youtube-music",
+	"ytmusic":        "youtube-music",
 }
 
 func serviceRegionSet(regions ...string) map[string]struct{} {
@@ -234,26 +285,35 @@ func readServiceBody(preset servicePreset, body io.Reader) (string, error) {
 // scanServiceBody streams the response body using a fixed sliding window
 // (chunk + overlap) so large HTML pages like Gemini do not retain multi-MB
 // buffers or allocate a full lowercased copy.
-func scanServiceBody(preset servicePreset, body io.Reader) (region string, unavailable bool, err error) {
+func scanServiceBody(preset servicePreset, body io.Reader) (region string, unavailable, usable bool, err error) {
 	reader := io.LimitReader(body, serviceBodyLimit(preset))
 	chunk := make([]byte, serviceBodyChunk)
 	window := make([]byte, 0, serviceBodyChunk+serviceBodyOverlap)
-	lowerPhrases := make([][]byte, 0, len(preset.unavailablePhrases))
-	for _, phrase := range preset.unavailablePhrases {
-		if phrase != "" {
-			lowerPhrases = append(lowerPhrases, []byte(strings.ToLower(phrase)))
-		}
-	}
+	lowerPhrases := lowerPhrasesOf(preset.unavailablePhrases)
+	lowerUsable := lowerPhrasesOf(preset.usablePhrases)
 
 	for {
 		n, rerr := reader.Read(chunk)
 		if n > 0 {
 			window = append(window, chunk[:n]...)
-			if len(lowerPhrases) > 0 {
+			if len(lowerPhrases) > 0 || len(lowerUsable) > 0 {
 				lowerWin := bytes.ToLower(window)
 				for _, phrase := range lowerPhrases {
 					if bytes.Contains(lowerWin, phrase) {
-						return region, true, nil
+						return region, true, usable, nil
+					}
+				}
+				if !usable {
+					for _, phrase := range lowerUsable {
+						if bytes.Contains(lowerWin, phrase) {
+							usable = true
+							break
+						}
+					}
+					// Nothing else left to look for: a preset without region
+					// patterns is decided by the marker alone.
+					if usable && len(preset.regionPatterns) == 0 {
+						return region, false, usable, nil
 					}
 				}
 			}
@@ -262,7 +322,10 @@ func scanServiceBody(preset servicePreset, body io.Reader) (region string, unava
 					if match := pattern.FindSubmatch(window); match != nil {
 						region = strings.ToUpper(string(match[1]))
 						// Stop as soon as the region is extracted, matching readServiceBody.
-						return region, false, nil
+						// Presets that also require a usable marker keep reading.
+						if len(preset.usablePhrases) == 0 || usable {
+							return region, false, usable, nil
+						}
 					}
 				}
 			}
@@ -275,10 +338,22 @@ func scanServiceBody(preset servicePreset, body io.Reader) (region string, unava
 			break
 		}
 		if rerr != nil {
-			return "", false, rerr
+			return "", false, false, rerr
 		}
 	}
-	return region, false, nil
+	return region, false, usable, nil
+}
+
+// lowerPhrasesOf lowercases a phrase list once per scan so the sliding window
+// does not re-lowercase every entry on every chunk.
+func lowerPhrasesOf(phrases []string) [][]byte {
+	out := make([][]byte, 0, len(phrases))
+	for _, phrase := range phrases {
+		if phrase != "" {
+			out = append(out, []byte(strings.ToLower(phrase)))
+		}
+	}
+	return out
 }
 
 // normalizeServiceName maps the configured value onto a preset key and reports
@@ -415,7 +490,24 @@ func evaluateServiceResponse(preset servicePreset, status int, finalURL, body st
 			break
 		}
 	}
-	return evaluateServiceHTMLMeta(preset, status, finalURL, verdict.region, containsUnavailablePhrase(preset, body))
+	return evaluateServiceHTMLMeta(
+		preset, status, finalURL, verdict.region,
+		containsUnavailablePhrase(preset, body),
+		containsPhrase(preset.usablePhrases, body),
+	)
+}
+
+func containsPhrase(phrases []string, body string) bool {
+	if len(phrases) == 0 || body == "" {
+		return false
+	}
+	lowerBody := strings.ToLower(body)
+	for _, phrase := range phrases {
+		if strings.Contains(lowerBody, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsUnavailablePhrase(preset servicePreset, body string) bool {
@@ -431,7 +523,7 @@ func containsUnavailablePhrase(preset servicePreset, body string) bool {
 	return false
 }
 
-func evaluateServiceHTMLMeta(preset servicePreset, status int, finalURL, region string, unavailable bool) serviceVerdict {
+func evaluateServiceHTMLMeta(preset servicePreset, status int, finalURL, region string, unavailable, usable bool) serviceVerdict {
 	verdict := serviceVerdict{
 		at:     time.Now(),
 		region: strings.ToUpper(region),
@@ -458,6 +550,36 @@ func evaluateServiceHTMLMeta(preset servicePreset, status int, finalURL, region 
 	if unavailable {
 		verdict.blocked = true
 		return verdict
+	}
+	// A preset that demands a positive marker (e.g. YouTube Music's app shell)
+	// treats a page without it as no answer, not as an unlock.
+	if len(preset.usablePhrases) > 0 && !usable {
+		verdict.known = false
+	}
+	return verdict
+}
+
+// evaluateServiceMarkers turns one JSON answer into a verdict. A 4xx or an
+// answer without any marker stays undecidable on purpose: a retired client
+// version must not be read as a refusal.
+func evaluateServiceMarkers(preset servicePreset, status int, body string) serviceVerdict {
+	verdict := serviceVerdict{at: time.Now()}
+	if status == 429 || status >= 500 {
+		return verdict
+	}
+	lowerBody := strings.ToLower(body)
+	for _, marker := range preset.post.blockedMarkers {
+		if marker != "" && strings.Contains(lowerBody, strings.ToLower(marker)) {
+			verdict.known = true
+			verdict.blocked = true
+			return verdict
+		}
+	}
+	for _, marker := range preset.post.usableMarkers {
+		if marker != "" && strings.Contains(lowerBody, strings.ToLower(marker)) {
+			verdict.known = true
+			return verdict
+		}
 	}
 	return verdict
 }
@@ -493,6 +615,12 @@ func probeServiceViaProxy(ctx context.Context, proxy C.Proxy, service string) (s
 	if !ok {
 		return serviceVerdict{}, fmt.Errorf("unknown service %q", service)
 	}
+	return probePresetViaProxy(ctx, proxy, preset)
+}
+
+// probePresetViaProxy runs one probe against an explicit preset; tests use it to
+// exercise the JSON/page fallback without mutating the shared preset map.
+func probePresetViaProxy(ctx context.Context, proxy C.Proxy, preset servicePreset) (serviceVerdict, error) {
 	if proxy == nil {
 		return serviceVerdict{}, fmt.Errorf("nil proxy")
 	}
@@ -517,14 +645,65 @@ func probeServiceViaProxy(ctx context.Context, proxy C.Proxy, service string) (s
 	}
 	defer transport.CloseIdleConnections()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, preset.url, nil)
+	client := &http.Client{Transport: transport}
+	if preset.post != nil {
+		verdict, err := probeServiceJSON(ctx, client, preset)
+		if err != nil {
+			return serviceVerdict{}, err
+		}
+		if verdict.known || preset.pageURL == "" {
+			return verdict, nil
+		}
+		// The JSON answer carried no marker: either the pinned client version was
+		// retired or Google changed the payload. Fall back to the page contract
+		// so a healthy member is not left undecided forever.
+	}
+	return probeServicePage(ctx, client, preset)
+}
+
+// probeServiceJSON asks an InnerTube endpoint and decides by response markers.
+func probeServiceJSON(ctx context.Context, client *http.Client, preset servicePreset) (serviceVerdict, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, preset.url,
+		strings.NewReader(preset.post.body))
+	if err != nil {
+		return serviceVerdict{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("User-Agent", serviceProbeUserAgent)
+	req.Header.Set("Origin", "https://music.youtube.com")
+	req.Header.Set("X-Youtube-Client-Name", "67")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return serviceVerdict{}, err
+	}
+	defer resp.Body.Close()
+
+	limit := preset.post.maxBody
+	if limit <= 0 {
+		limit = 4 << 10
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return serviceVerdict{}, err
+	}
+	return evaluateServiceMarkers(preset, resp.StatusCode, string(body)), nil
+}
+
+// probeServicePage runs the HTML probe.
+func probeServicePage(ctx context.Context, client *http.Client, preset servicePreset) (serviceVerdict, error) {
+	url := preset.url
+	if preset.pageURL != "" {
+		url = preset.pageURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return serviceVerdict{}, err
 	}
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36")
+	req.Header.Set("User-Agent", serviceProbeUserAgent)
 
-	client := http.Client{Transport: transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return serviceVerdict{}, err
@@ -536,7 +715,7 @@ func probeServiceViaProxy(ctx context.Context, proxy C.Proxy, service string) (s
 		finalURL = resp.Request.URL.String()
 	}
 	if preset.skipBody {
-		return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false), nil
+		return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false, false), nil
 	}
 	if preset.trace {
 		body, err := readServiceBody(preset, resp.Body)
@@ -546,20 +725,20 @@ func probeServiceViaProxy(ctx context.Context, proxy C.Proxy, service string) (s
 		return evaluateServiceResponse(preset, resp.StatusCode, finalURL, body), nil
 	}
 	if resp.StatusCode == 429 || resp.StatusCode >= 500 || resp.StatusCode != 200 {
-		return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false), nil
+		return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false, false), nil
 	}
 	// Check blockedPaths before reading the body to abort redirects early.
 	lowerURL := strings.ToLower(finalURL)
 	for _, path := range preset.blockedPaths {
 		if path != "" && strings.Contains(lowerURL, strings.ToLower(path)) {
-			return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false), nil
+			return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, "", false, false), nil
 		}
 	}
-	region, unavailable, err := scanServiceBody(preset, resp.Body)
+	region, unavailable, usable, err := scanServiceBody(preset, resp.Body)
 	if err != nil {
 		return serviceVerdict{}, err
 	}
-	return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, region, unavailable), nil
+	return evaluateServiceHTMLMeta(preset, resp.StatusCode, finalURL, region, unavailable, usable), nil
 }
 
 // probeServiceShared deduplicates concurrent probes for the same (proxy, service)

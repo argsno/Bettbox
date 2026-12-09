@@ -105,6 +105,43 @@ void main() {
     expect(group(config, 'AI')['proxies'], contains('智能选择'));
   });
 
+  test('injected test url drives the generated group health checks', () async {
+    const testUrl = 'https://cp.cloudflare.com/generate_204';
+    final config = await generate(
+      {'自动选择': true, '生成地区自动选择组': true, '智能选择': true},
+      prelude:
+          'const bettboxTestUrl = "$testUrl";\n'
+          'const bettboxTestStatus = 204;',
+    );
+    final checked = groups(
+      config,
+    ).where((group) => group.containsKey('empty-fallback')).toList();
+    expect(checked, isNotEmpty);
+    // Only the direct group probes a domestic address of its own.
+    expect(
+      [
+        for (final group in checked)
+          if (group['url'] != testUrl) group['name'],
+      ],
+      ['直连'],
+    );
+    for (final group in checked.where((group) => group['url'] == testUrl)) {
+      expect(group['expected-status'], 204, reason: '${group['name']}');
+    }
+  });
+
+  test('generated groups fall back to the bundled test url', () async {
+    final config = await generate({'自动选择': true, '智能选择': true});
+    final checked = groups(
+      config,
+    ).where((group) => group.containsKey('empty-fallback')).toList();
+    expect(checked, isNotEmpty);
+    for (final group in checked.where((group) => group['name'] != '直连')) {
+      expect(group['url'], 'http://www.msftncsi.com/ncsi.txt');
+      expect(group['expected-status'], isNull);
+    }
+  });
+
   test('region smart groups follow their own switch', () async {
     final autoOnly = await generate({'生成地区自动选择组': true});
     expect(groupTypes(autoOnly), contains('香港-自动选择:url-test'));
@@ -429,6 +466,7 @@ void main() {
     final youtube = group(config, 'YouTube');
     expect(youtube['proxies'], [
       'YouTube-智能选择',
+      'YouTube Music-智能选择',
       '默认代理',
       '手动选择',
       '智能选择',
@@ -467,6 +505,57 @@ void main() {
 
     final perSite = await generate({'智能选择': true, '智能选择整组固定': false});
     expect(group(perSite, 'YouTube-智能选择')['pin'], 'site');
+  });
+
+  test('YouTube Music is a member of the YouTube group, not a group', () async {
+    final config = await generate({'智能选择': true});
+
+    // 音乐没有自己的分流组：流量仍由 geosite:youtube 落到 YouTube 组。
+    expect(groupTypes(config), isNot(contains('YouTube Music:select')));
+    final rules = (config['rules'] as List).cast<String>();
+    expect(rules.where((r) => r.contains('music.youtube.com')), isEmpty);
+
+    // 音乐排序靠 YouTube 组内的一个独立 smart 子组，默认不选，留给用户在本组内切换。
+    final music = group(config, 'YouTube Music-智能选择');
+    expect(music['type'], 'smart');
+    expect(music['service'], 'youtube-music');
+    expect(music['pin'], 'group');
+    expect(music['proxies'], ['🇭🇰 HK 01', '🇭🇰 HK 02']);
+    expect(group(config, 'YouTube')['proxies'], contains('YouTube Music-智能选择'));
+
+    final types = groupTypes(config);
+    expect(
+      types.indexOf('YouTube Music-智能选择:smart'),
+      lessThan(types.indexOf('YouTube:select')),
+      reason: 'proxy group order: $types',
+    );
+  });
+
+  test('YouTube Music subgroup follows the smart and YouTube switches', () async {
+    final noSmart = await generate({'智能选择': false});
+    expect(groupTypes(noSmart), isNot(contains('YouTube Music-智能选择:smart')));
+    expect(
+      group(noSmart, 'YouTube')['proxies'],
+      isNot(contains('YouTube Music-智能选择')),
+    );
+
+    final noYouTube = await generate({'智能选择': true, 'YouTube': false});
+    expect(groupTypes(noYouTube), isNot(contains('YouTube Music-智能选择:smart')));
+  });
+
+  test('YouTube Music subgroup yields to a same-named route', () async {
+    const clashRoute =
+        "{'name':'YouTube Music-智能选择','sets':[{'type':'geosite','tag':'youtube'}],'target':'直连'}";
+    final config = await generate(
+      {'智能选择': true},
+      prelude: 'const bettboxRoutes = [$clashRoute];',
+    );
+
+    expect(
+      group(config, 'YouTube')['proxies'],
+      isNot(contains('YouTube Music-智能选择')),
+    );
+    expect(groupTypes(config), contains('YouTube Music-智能选择:select'));
   });
 
   test('built-in YouTube subgroup sorts before its parent', () async {

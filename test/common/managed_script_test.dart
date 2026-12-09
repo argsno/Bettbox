@@ -195,6 +195,48 @@ void main() {
     );
   });
 
+  test('test url is injected only when the app sets one', () async {
+    const props = ManagedProps();
+    final plain = await ManagedScript.script(props);
+    final preset = await ManagedScript.script(
+      props,
+      testUrl: ' https://www.gstatic.com/generate_204 ',
+    );
+    final prelude = preset.content
+        .substring(0, preset.content.length - plain.content.length)
+        .trimRight()
+        .split('\n');
+    expect(prelude, [
+      'const bettboxTestUrl = "https://www.gstatic.com/generate_204";',
+      'const bettboxTestStatus = 204;',
+    ]);
+    expect(preset.digest, isNot(plain.digest));
+
+    final apple = await ManagedScript.script(
+      props,
+      testUrl: 'https://www.apple.com/library/test/success.html',
+    );
+    expect(apple.content, contains('const bettboxTestStatus = 200;'));
+
+    // A custom endpoint's status is unknown, so the group keeps accepting any
+    // response instead of pinning a code that would fail every member.
+    final custom = await ManagedScript.script(
+      props,
+      testUrl: 'https://example.com/ping',
+    );
+    expect(
+      custom.content,
+      contains('const bettboxTestUrl = "https://example.com/ping";'),
+    );
+    expect(
+      custom.content.substring(0, custom.content.length - plain.content.length),
+      isNot(contains('bettboxTestStatus')),
+    );
+
+    final blank = await ManagedScript.script(props, testUrl: '   ');
+    expect(blank.content, plain.content);
+  });
+
   test('enabled routes are injected before the managed script', () async {
     const props = ManagedProps();
     final plain = await ManagedScript.script(props);
