@@ -603,6 +603,20 @@ func (s *Smart) Now() string {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	// A delay test that failed a member must not keep it on the panel while a
+	// usable member is available: routing already skips it on the next dial,
+	// so leaving it here makes the group look like it never switched. Members
+	// that failed their last URL test stay the last resort.
+	if name := s.pickNowLocked(proxies, snaps, now, true); name != "" {
+		return name
+	}
+	return s.pickNowLocked(proxies, snaps, now, false)
+}
+
+// pickNowLocked ranks the reported policy for one aliveness tolerance: the
+// most-used member, else the best score, else avoided, else blocked. Callers
+// must hold s.mu.RLock.
+func (s *Smart) pickNowLocked(proxies []C.Proxy, snaps []proxyHealthSnap, now time.Time, aliveOnly bool) string {
 	bestName := ""
 	bestUsage := 0.0
 	bestScoreName := ""
@@ -613,6 +627,9 @@ func (s *Smart) Now() string {
 	blockedScore := math.MaxFloat64
 	for i, proxy := range proxies {
 		if proxy == nil {
+			continue
+		}
+		if aliveOnly && (i >= len(snaps) || !snaps[i].alive) {
 			continue
 		}
 		name := proxy.Name()

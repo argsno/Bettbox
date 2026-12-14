@@ -645,6 +645,35 @@ func TestSmartNowReportsMostUsedThenBestScore(t *testing.T) {
 	}
 }
 
+func TestSmartNowSkipsFailedDelayTest(t *testing.T) {
+	used := newFakeProxy("Used", 120)
+	other := newFakeProxy("Other", 300)
+	s := newTestSmartWithProxies(used, other)
+	for i := 0; i < 3; i++ {
+		s.reportUsed("Used")
+		s.reportLatency("Used", &C.Metadata{}, 120)
+	}
+	if got := s.Now(); got != "Used" {
+		t.Fatalf("baseline Now() = %q, want Used", got)
+	}
+
+	// A manual delay test that times out leaves alive=false and delay=0xffff on
+	// the member, exactly like adapter.Proxy.URLTest does.
+	used.alive = false
+	used.delay = 0xffff
+	if got := s.Now(); got != "Other" {
+		t.Fatalf("a member whose delay test failed must not stay reported, Now() = %q", got)
+	}
+
+	// With every member failing, the group still reports the most-used one
+	// instead of nothing.
+	other.alive = false
+	other.delay = 0xffff
+	if got := s.Now(); got != "Used" {
+		t.Fatalf("all members dead must fall back to the most-used one, Now() = %q", got)
+	}
+}
+
 func TestSmartGeneralGroupKeepsPerSiteMemory(t *testing.T) {
 	best := newFakeProxy("Best", 100)
 	slower := newFakeProxy("Slower", 130)      // outside the plain band, inside the hit band
