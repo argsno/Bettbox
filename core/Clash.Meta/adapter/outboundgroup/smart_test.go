@@ -21,6 +21,7 @@ import (
 // fakeProxy implements C.Proxy with just enough behavior for scoring tests.
 type fakeProxy struct {
 	name       string
+	addr       string
 	delay      uint16
 	alive      bool
 	supportUDP bool
@@ -39,7 +40,7 @@ func newFakeProxy(name string, delay uint16) *fakeProxy {
 
 func (f *fakeProxy) Name() string                    { return f.name }
 func (f *fakeProxy) Type() C.AdapterType             { return C.Selector }
-func (f *fakeProxy) Addr() string                    { return "" }
+func (f *fakeProxy) Addr() string                    { return f.addr }
 func (f *fakeProxy) SupportUDP() bool                { return f.supportUDP }
 func (f *fakeProxy) SupportUOT() bool                { return false }
 func (f *fakeProxy) ProxyInfo() C.ProxyInfo          { return C.ProxyInfo{} }
@@ -338,6 +339,10 @@ func TestSmartScoreAging(t *testing.T) {
 	if !st.lastSample.Equal(now) {
 		t.Fatalf("a latency sample must record its timestamp, got %v", st.lastSample)
 	}
+	// The aging curve below is measured on a state with no maintained sample
+	// count, so confidence shrinkage stays out of the way (weight 1); the
+	// shrinkage itself is covered by TestSmartConfidenceShrinksSingleFastSample.
+	st = &smartPolicyState{score: 1000, lastSample: now}
 
 	fallback := 100.0
 	if got := st.effectiveScore(fallback, now); math.Abs(got-1000) > 0.001 {
@@ -753,12 +758,21 @@ func TestSmartScoreOfUsesURLTestFallback(t *testing.T) {
 
 	st := &smartPolicyState{}
 	st.observeLatency(300, now)
-	if got := s.scoreOf(proxy, st, now); got != 300 {
-		t.Fatalf("real samples must take precedence, got %v", got)
+	// One real sample is shrunk toward the URL-test fallback by its low
+	// confidence; it must land strictly between the two.
+	if got := s.scoreOf(proxy, st, now); !(got > 120 && got < 300) {
+		t.Fatalf("a single real sample must shrink toward the fallback, got %v", got)
+	}
+	// With many consistent samples the real evidence takes precedence.
+	for i := 0; i < 30; i++ {
+		st.observeLatency(300, now)
+	}
+	if got := s.scoreOf(proxy, st, now); !(got > 270 && got <= 300) {
+		t.Fatalf("many real samples must take precedence, got %v", got)
 	}
 
 	st.observeFailure(now)
-	if got := s.scoreOf(proxy, st, now); got <= 300 {
+	if got := s.scoreOf(proxy, st, now); got <= 270 {
 		t.Fatalf("failure must be reflected, got %v", got)
 	}
 }

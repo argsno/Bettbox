@@ -51,9 +51,34 @@ func setNetworkKey(key string) {
 	s.mu.Unlock()
 	if changed {
 		markDelayGrace()
+		notifySmartGroupsNetworkChanged()
 	}
 	if reload {
 		reloadSmartPick()
+	}
+}
+
+// notifySmartGroupsNetworkChanged tells every fork smart group that the
+// egress network changed, so scores measured under the old path age out and
+// service verdicts (an egress property) are re-probed. Independent of the
+// smart-takeover toggles above: the network change is a fact either way.
+func notifySmartGroupsNetworkChanged() {
+	seen := map[string]struct{}{}
+	for _, proxy := range tunnel.Proxies() {
+		_, group, ok := proxyGroupOf(proxy)
+		if !ok {
+			continue
+		}
+		smart, ok := group.(*outboundgroup.Smart)
+		if !ok {
+			continue
+		}
+		name := smart.Name()
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		smart.OnNetworkChanged()
 	}
 }
 

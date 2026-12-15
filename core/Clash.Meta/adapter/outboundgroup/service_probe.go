@@ -872,7 +872,7 @@ func (s *Smart) selectServiceProbeMembersFromSnapLocked(proxies []C.Proxy, snaps
 		name := proxy.Name()
 		ranking = append(ranking, candidate{
 			proxy:   proxy,
-			score:   s.scoreOfSnapLocked(name, snaps[i].delay, s.states[name], now),
+			score:   s.scoreOfSnapLocked(proxy, snaps[i].delay, s.states[name], now),
 			avoided: IsProxyAvoided(name),
 		})
 	}
@@ -1049,7 +1049,7 @@ func (s *Smart) forceProbeTargetsFromSnapLocked(proxies []C.Proxy, snaps []proxy
 		}
 		others = append(others, candidate{
 			proxy: proxy,
-			score: s.scoreOfSnapLocked(name, snaps[i].delay, s.states[name], now),
+			score: s.scoreOfSnapLocked(proxy, snaps[i].delay, s.states[name], now),
 		})
 	}
 	sort.SliceStable(others, func(i, j int) bool { return others[i].score < others[j].score })

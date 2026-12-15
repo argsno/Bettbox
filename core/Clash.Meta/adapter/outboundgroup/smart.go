@@ -74,6 +74,27 @@ const (
 	smartSlowTransferStreak     = 2
 	smartHealthCheckSubsetLimit = 12
 	smartHealthCheckMostUsed    = 6
+	// Confidence shrinkage: a latency estimate backed by n samples is blended
+	// toward its fallback with weight n/(n+pseudo), so one lucky sample cannot
+	// outrank a proven member on a single fast reading.
+	smartConfidencePseudo = 2.0
+	smartSyntheticPseudo  = 2.0
+	// Latency deviation penalty: EWMA |sample-score| beyond the node's own
+	// latency scale (floored) is charged at this rate, capped. The relative
+	// floor keeps nodes serving slow sites from being punished for absolute
+	// variance that every member serving that site would show.
+	smartLatencyDevFloorMs = 200.0
+	smartLatencyDevWeight  = 0.2
+	smartLatencyDevMaxMs   = 400.0
+	// Outage cluster: failures of this many distinct members inside one
+	// cluster gap with no success between them are a local outage, not
+	// per-node guilt, and are rolled back instead of recorded.
+	smartOutageMinNodes  = 5
+	smartOutageGap       = 10 * time.Second
+	smartOutageWindowMax = 30 * time.Second
+	// After a reload/import, in-flight failures for this long are collateral
+	// of the swap itself and must not extend failure streaks.
+	smartReloadGrace = 15 * time.Second
 )
 
 // smartUnansweredMinWait prevents fast caller-side cancellations (e.g. closed
@@ -102,6 +123,24 @@ func defaultSmartHedgeDelay(firstScore float64) time.Duration {
 		return smartHedgeMaxDelay
 	}
 	return d
+}
+
+// smartOutageWindow is one failure cluster: failures chained by gaps of at
+// most smartOutageGap, capped at smartOutageWindowMax total duration so a
+// slow trickle cannot hold the window (and its rollback) open indefinitely.
+type smartOutageWindow struct {
+	fails map[string]int
+	prev  map[string]outagePrevFail
+	first time.Time
+	last  time.Time
+	on    bool
+}
+
+// outagePrevFail snapshots a member's failure state before its first failure
+// inside an outage window, so a declared outage can roll the window back.
+type outagePrevFail struct {
+	streak   int
+	lastFail time.Time
 }
 
 // SmartSelectionChangedHook is invoked asynchronously when a Smart group's
@@ -170,6 +209,9 @@ func snapshotProxyHealth(proxies []C.Proxy, testUrl string) []proxyHealthSnap {
 type smartPolicyState struct {
 	score         float64 // EWMA of first-response latency in ms; 0 means unknown
 	lastSample    time.Time
+	samples       float64 // decayed count of real latency samples; 0 means unset (legacy/manual states are trusted fully)
+	latDev        float64 // EWMA of |sample-score| in ms, decayed like lossPenalty
+	latDevUpdated time.Time
 	lossPenalty   float64 // EWMA of the retransmission penalty in ms
 	lossUpdated   time.Time
 	jitterPenalty float64 // EWMA of the kernel TCP RTTVar jitter penalty in ms
@@ -195,11 +237,11 @@ func (st *smartPolicyState) observeLatency(delayMs float64, now time.Time) {
 	if delayMs > smartMaxScore {
 		delayMs = smartMaxScore
 	}
+	sample := delayMs
 	if st.score <= 0 {
 		st.score = delayMs
 	} else {
 		alpha := smartEwmaAlpha
-		sample := delayMs
 		if !st.lastSample.IsZero() && now.Sub(st.lastSample) > smartScoreHalfLife {
 			alpha = smartEwmaStaleAlpha
 		}
@@ -212,10 +254,87 @@ func (st *smartPolicyState) observeLatency(delayMs float64, now time.Time) {
 				alpha = smartEwmaSpikeAlpha
 			}
 		}
+		// Deviation is measured against the pre-update score with the
+		// winsorized sample, so one slow endpoint cannot manufacture swing.
+		dev := math.Abs(sample - st.score)
+		if prev := st.decayedLatDev(now); prev <= 0 {
+			st.latDev = dev
+		} else {
+			st.latDev = prev*(1-smartEwmaAlpha) + dev*smartEwmaAlpha
+		}
+		st.latDevUpdated = now
 		st.score = st.score*(1-alpha) + sample*alpha
+	}
+	// The sample count decays on the same half-life as the score, so a member
+	// idle for several half-lives loses confidence along with its EWMA.
+	if !st.lastSample.IsZero() {
+		if age := now.Sub(st.lastSample); age > 0 {
+			st.samples *= math.Exp2(-age.Seconds() / smartScoreHalfLife.Seconds())
+		}
+	}
+	st.samples++
+	if st.samples > 100 {
+		st.samples = 100
 	}
 	st.lastSample = now
 	st.failStreak = 0
+}
+
+// decayedLatDev returns the latency-deviation EWMA aged to now.
+func (st *smartPolicyState) decayedLatDev(now time.Time) float64 {
+	if st.latDevUpdated.IsZero() || st.latDev <= 0 {
+		return st.latDev
+	}
+	age := now.Sub(st.latDevUpdated)
+	if age <= 0 {
+		return st.latDev
+	}
+	return st.latDev * math.Exp2(-age.Seconds()/smartLossHalfLife.Seconds())
+}
+
+// decayedSamples returns the real-sample count aged to now.
+func (st *smartPolicyState) decayedSamples(now time.Time) float64 {
+	if st.samples <= 0 || st.lastSample.IsZero() {
+		return st.samples
+	}
+	age := now.Sub(st.lastSample)
+	if age <= 0 {
+		return st.samples
+	}
+	return st.samples * math.Exp2(-age.Seconds()/smartScoreHalfLife.Seconds())
+}
+
+// confidence is the weight the EWMA latency keeps against its fallback.
+// A zero count means the count was never maintained (hand-built or legacy
+// states), in which case the EWMA is trusted fully to preserve prior
+// semantics for those states.
+func (st *smartPolicyState) confidence(now time.Time) float64 {
+	if st.samples <= 0 {
+		return 1
+	}
+	return smartShrinkWeight(st.decayedSamples(now), smartConfidencePseudo)
+}
+
+// smartShrinkWeight is the evidence weight n/(n+pseudo): thin evidence is
+// pulled toward the fallback/prior instead of being taken at face value.
+func smartShrinkWeight(n, pseudo float64) float64 {
+	if n <= 0 {
+		return 0
+	}
+	return n / (n + pseudo)
+}
+
+// latencyDevPenalty charges for deviation beyond the node's own latency
+// scale, so a stable-but-slow node is not punished for absolute variance.
+func (st *smartPolicyState) latencyDevPenalty(now time.Time) float64 {
+	if st.score <= 0 {
+		return 0
+	}
+	base := math.Max(st.score, smartLatencyDevFloorMs)
+	if excess := st.decayedLatDev(now) - base; excess > 0 {
+		return math.Min(excess*smartLatencyDevWeight, smartLatencyDevMaxMs)
+	}
+	return 0
 }
 
 // observeFailure sharply worsens the policy: while the cooldown lasts it is
@@ -271,6 +390,7 @@ func (st *smartPolicyState) observeSocketRTT(rtt, rttvar time.Duration, now time
 		if rttMs >= smartMinScore && rttMs <= smartSampleCap {
 			st.score = rttMs
 			st.lastSample = now
+			st.samples++
 		}
 	}
 	if rttvar <= 0 {
@@ -315,7 +435,9 @@ func (st *smartPolicyState) decayedJitter(now time.Time) float64 {
 }
 
 // effectiveLatency is the policy's latency in ms: the EWMA sample relaxed
-// toward the URL-test fallback by its age, clamped to the configured range.
+// toward the URL-test fallback by its age and by sample confidence, clamped
+// to the configured range. Confidence keeps a one-sample estimate from
+// outranking a proven member on a single fast reading.
 func (st *smartPolicyState) effectiveLatency(fallback float64, now time.Time) float64 {
 	score := fallback
 	if st.score > 0 && !st.lastSample.IsZero() {
@@ -323,7 +445,9 @@ func (st *smartPolicyState) effectiveLatency(fallback float64, now time.Time) fl
 		if age < 0 {
 			age = 0
 		}
-		score = fallback + (st.score-fallback)*math.Exp2(-age.Seconds()/smartScoreHalfLife.Seconds())
+		aged := fallback + (st.score-fallback)*math.Exp2(-age.Seconds()/smartScoreHalfLife.Seconds())
+		w := st.confidence(now)
+		score = w*aged + (1-w)*fallback
 	}
 	if score < smartMinScore {
 		score = smartMinScore
@@ -338,7 +462,7 @@ func (st *smartPolicyState) effectiveLatency(fallback float64, now time.Time) fl
 // policy-priority factor has been applied, so a factor below 1 cannot soften
 // an observed penalty.
 func (st *smartPolicyState) penalty(now time.Time) float64 {
-	penalty := st.decayedLoss(now) + st.decayedJitter(now)
+	penalty := st.decayedLoss(now) + st.decayedJitter(now) + st.latencyDevPenalty(now)
 	if st.inCooldown(now) {
 		penalty += smartFailPenalty * float64(st.failStreak)
 	}
@@ -418,6 +542,10 @@ type Smart struct {
 	mu            sync.RWMutex
 	selected      string
 	states        map[string]*smartPolicyState
+	statesLoaded  bool
+	persistTimer  *time.Timer
+	graceUntil    time.Time
+	outage        smartOutageWindow
 	sites         map[string]*smartSiteRecord
 	sitePending   map[string]smartPendingPick
 	priority      []smartPriorityRule
@@ -454,9 +582,16 @@ func (s *Smart) probeContext() context.Context {
 	return context.Background()
 }
 
-// Close cancels in-flight background service probes when the group is replaced
-// during a config reload or shutdown.
+// Close flushes persisted member state, then cancels in-flight background
+// service probes when the group is replaced during a config reload or shutdown.
 func (s *Smart) Close() error {
+	s.mu.Lock()
+	if s.persistTimer != nil {
+		s.persistTimer.Stop()
+		s.persistTimer = nil
+	}
+	s.mu.Unlock()
+	s.persistStatesNow(smartStateStoreFunc())
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -573,6 +708,10 @@ func (s *Smart) ImportStateFrom(prev *Smart) {
 			s.sites[key] = rec
 		}
 	}
+	// Failures from connections the swap itself interrupted must not extend
+	// streaks. Disk state is not latched off: members the previous group did
+	// not have still load theirs on first use.
+	s.graceUntil = now.Add(smartReloadGrace)
 	s.invalidateRankCacheLocked()
 	s.mu.Unlock()
 }
@@ -583,6 +722,7 @@ func (s *Smart) ImportStateFrom(prev *Smart) {
 // policy every new connection will use.
 func (s *Smart) Now() string {
 	proxies := s.GetProxies(false)
+	s.ensureStatesLoaded(proxies)
 	now := time.Now()
 
 	if selected := s.fixedName(); selected != "" {
@@ -642,7 +782,7 @@ func (s *Smart) pickNowLocked(proxies []C.Proxy, snaps []proxyHealthSnap, now ti
 				bestName = name
 			}
 		}
-		score := s.scoreOfSnapLocked(name, snaps[i].delay, st, now)
+		score := s.scoreOfSnapLocked(proxy, snaps[i].delay, st, now)
 		if blocked {
 			if score < blockedScore {
 				blockedScore = score
@@ -1187,6 +1327,7 @@ func (s *Smart) URLTest(ctx context.Context, url string, expectedStatus utils.In
 func (s *Smart) healthCheck() {
 	s.GroupBase.healthCheck()
 	proxies := s.GetProxies(false)
+	s.ensureStatesLoaded(proxies)
 	snaps := snapshotProxyHealth(proxies, s.testUrl)
 	alive := make(map[string]bool, len(proxies))
 	current := make(map[string]struct{}, len(proxies))
@@ -1199,13 +1340,16 @@ func (s *Smart) healthCheck() {
 		alive[name] = snaps[i].alive
 	}
 	s.mu.Lock()
+	// Synthetic health is a success signal too: it breaks any outage cluster.
+	s.resetOutageWindowLocked()
 	for name, st := range s.states {
 		if _, ok := current[name]; !ok {
 			delete(s.states, name)
 			continue
 		}
-		if alive[name] {
+		if alive[name] && st.failStreak != 0 {
 			st.failStreak = 0
+			s.markStateDirtyLocked()
 		}
 	}
 	for name := range s.priorityCache {
@@ -1254,6 +1398,9 @@ type smartCandidate struct {
 	blocked  bool // probe verdict or repeated failures say this member cannot serve the service
 	verified bool // a decidable probe confirmed this member can serve the service
 	avoided  bool // user temporarily marked this proxy avoided in automatic groups
+	// hasRealSample reports whether real connection traffic has ever fed this
+	// member's EWMA; exploration prefers members without it.
+	hasRealSample bool
 }
 
 // siteStatus classifies a policy for one destination using a snapshot of the
@@ -1437,6 +1584,7 @@ func sameProxyList(a, b []C.Proxy) bool {
 // cached for smartRankCacheTTL and shared between connections; callers must
 // treat it as read-only.
 func (s *Smart) rankedCandidates(proxies []C.Proxy, now time.Time) []smartCandidate {
+	s.ensureStatesLoaded(proxies)
 	avoidVer := AvoidVersion()
 	s.mu.RLock()
 	if cache := s.rankCache; cache != nil &&
@@ -1473,21 +1621,19 @@ func (s *Smart) rankedCandidates(proxies []C.Proxy, now time.Time) []smartCandid
 		if factors != nil {
 			factor = factors[i]
 		}
-		fallback := smartUnknownScore
-		if snaps[i].delay != 0xffff && snaps[i].delay > 0 {
-			fallback = float64(snaps[i].delay)
-		}
+		fallback := smartSyntheticFallback(proxy, s.testUrl, snaps[i].delay)
 		score := fallback * factor
 		if st != nil {
 			score = st.scored(fallback, factor, now)
 		}
 		candidates = append(candidates, smartCandidate{
-			proxy:    proxy,
-			score:    score,
-			alive:    snaps[i].alive,
-			blocked:  s.serviceUnusableLocked(name, now),
-			verified: s.serviceVerifiedLocked(name, now),
-			avoided:  IsProxyAvoided(name),
+			proxy:         proxy,
+			score:         score,
+			alive:         snaps[i].alive,
+			blocked:       s.serviceUnusableLocked(name, now),
+			verified:      s.serviceVerifiedLocked(name, now),
+			avoided:       IsProxyAvoided(name),
+			hasRealSample: st != nil && st.score > 0,
 		})
 	}
 	s.mu.RUnlock()
@@ -1647,28 +1793,49 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 
 // exploreCandidateLocked selects an unsampled or near-top alive member outside
 // the immediate winner so general groups can rediscover improved nodes without
-// waiting for a full 10-minute decay cycle. Callers must hold s.mu.RLock.
+// waiting for a full 10-minute decay cycle. Members with no real samples are
+// preferred: their rank rests on a synthetic fallback alone, so an exploratory
+// connection buys the most information there. Callers must hold s.mu.RLock.
 func (s *Smart) exploreCandidateLocked(ranked []smartCandidate, siteProxies map[string]*smartSiteEntry, now time.Time) (int, bool) {
 	limit := len(ranked)
 	if limit > 8 {
 		limit = 8
 	}
+	eligible := func(i int) bool {
+		item := ranked[i]
+		if !item.alive || item.blocked || item.avoided {
+			return false
+		}
+		if _, miss := siteStatusRaw(siteProxies, item.proxy.Name(), now); miss {
+			return false
+		}
+		st := s.states[item.proxy.Name()]
+		return st == nil || !st.inCooldown(now)
+	}
+	var unsampled [8]int
+	nu := 0
 	var pool [8]int
 	n := 0
 	for i := 1; i < limit; i++ {
-		item := ranked[i]
-		if !item.alive || item.blocked || item.avoided {
-			continue
-		}
-		if _, miss := siteStatusRaw(siteProxies, item.proxy.Name(), now); miss {
-			continue
-		}
-		st := s.states[item.proxy.Name()]
-		if st != nil && st.inCooldown(now) {
+		if !eligible(i) {
 			continue
 		}
 		pool[n] = i
 		n++
+		if !ranked[i].hasRealSample {
+			unsampled[nu] = i
+			nu++
+		}
+	}
+	if nu > 0 {
+		return unsampled[rand.Intn(nu)], true
+	}
+	// An unsampled member ranked below the near-top window would never be
+	// explored; take the highest-ranked such member instead of a sampled one.
+	for i := limit; i < len(ranked); i++ {
+		if eligible(i) && !ranked[i].hasRealSample {
+			return i, true
+		}
 	}
 	if n == 0 {
 		return -1, false
@@ -1878,12 +2045,46 @@ func (s *Smart) orderedCandidates(metadata *C.Metadata, touch bool) []C.Proxy {
 	return order
 }
 
+// smartSyntheticFallback turns the last URL-test delay into the fallback
+// latency. When the proxy exposes its per-URL test history, a thin history
+// (one lucky test) is shrunk toward the unknown prior; proxies without a
+// history interface keep the raw last delay, matching prior behavior.
+func smartSyntheticFallback(proxy C.Proxy, testUrl string, delay uint16) float64 {
+	if delay == 0xffff || delay == 0 {
+		return smartUnknownScore
+	}
+	fallback := float64(delay)
+	historyProxy, ok := proxy.(interface {
+		DelayHistoryForTestUrl(url string) []C.DelayHistory
+	})
+	if !ok {
+		return fallback
+	}
+	// Only successful tests count as evidence for the last delay; a history
+	// of mostly failures ending in one lucky success is still thin.
+	n := float64(0)
+	for _, entry := range historyProxy.DelayHistoryForTestUrl(testUrl) {
+		if entry.Delay > 0 {
+			n++
+		}
+	}
+	if n <= 0 {
+		return fallback
+	}
+	if n > 20 {
+		n = 20
+	}
+	w := smartShrinkWeight(n, smartSyntheticPseudo)
+	return w*fallback + (1-w)*smartUnknownScore
+}
+
 // scoreOfSnapLocked scores one member using a pre-fetched delay snapshot.
 // Callers must hold s.mu (read or write).
-func (s *Smart) scoreOfSnapLocked(name string, delay uint16, st *smartPolicyState, now time.Time) float64 {
-	fallback := smartUnknownScore
-	if delay != 0xffff && delay > 0 {
-		fallback = float64(delay)
+func (s *Smart) scoreOfSnapLocked(proxy C.Proxy, delay uint16, st *smartPolicyState, now time.Time) float64 {
+	fallback := smartSyntheticFallback(proxy, s.testUrl, delay)
+	name := ""
+	if proxy != nil {
+		name = proxy.Name()
 	}
 	factor := 1.0
 	if len(s.priority) > 0 {
@@ -1902,7 +2103,7 @@ func (s *Smart) scoreOfSnapLocked(name string, delay uint16, st *smartPolicyStat
 // scoreOf combines the policy's EWMA latency (seeded by URL test results) with
 // its loss and failure penalties.
 func (s *Smart) scoreOf(proxy C.Proxy, st *smartPolicyState, now time.Time) float64 {
-	return s.scoreOfSnapLocked(proxy.Name(), proxy.LastDelayForTestUrl(s.testUrl), st, now)
+	return s.scoreOfSnapLocked(proxy, proxy.LastDelayForTestUrl(s.testUrl), st, now)
 }
 
 func (s *Smart) priorityFactor(name string) float64 {
@@ -1941,7 +2142,11 @@ func (s *Smart) reportLatencyWithGen(name string, metadata *C.Metadata, delayMs 
 	// but do not pollute the latency score.
 	if delayMs <= smartSampleCap {
 		s.stateOf(name).observeLatency(delayMs, now)
+		s.markStateDirtyLocked()
 	}
+	// Any real response breaks an outage cluster: failures before it were
+	// the local network, not the nodes.
+	s.resetOutageWindowLocked()
 	if !checkTakeover || !s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
 		s.rememberSite(metadata, name, true, now)
 	}
@@ -1954,13 +2159,18 @@ func (s *Smart) reportLatencyWithGen(name string, metadata *C.Metadata, delayMs 
 func (s *Smart) revertSilentFailure(name string, metadata *C.Metadata, connSiteGen uint64) {
 	now := time.Now()
 	s.mu.Lock()
-	if st := s.states[name]; st != nil && st.failStreak > 0 {
+	// A strike that was grace-suppressed or rolled back with an outage
+	// window was never recorded, so there is nothing to revert.
+	_, inOutage := s.outage.fails[name]
+	if st := s.states[name]; st != nil && st.failStreak > 0 && !inOutage && now.After(s.graceUntil) {
 		st.failStreak--
 		if st.failStreak == 0 {
 			st.lastFail = time.Time{}
 		}
 		s.invalidateRankCacheLocked()
+		s.markStateDirtyLocked()
 	}
+	s.resetOutageWindowLocked()
 	if !s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
 		s.rememberSite(metadata, name, true, now)
 	}
@@ -2110,12 +2320,62 @@ func (s *Smart) clearPendingPick(metadata *C.Metadata, name string) {
 func (s *Smart) reportFailure(name string, metadata *C.Metadata) {
 	now := time.Now()
 	s.mu.Lock()
-	s.stateOf(name).observeFailure(now)
+	s.recordFailureLocked(name, now)
 	s.rememberSite(metadata, name, false, now)
 	s.clearPendingPickLocked(s.memoryKey(metadata), name)
 	s.invalidateRankCacheLocked()
 	s.mu.Unlock()
 	notifySmartSelectionChanged()
+}
+
+// recordFailureLocked applies the failure to the member's streak unless the
+// reload grace window covers it or the failure belongs to a declared local
+// outage cluster. Caller must hold s.mu.
+func (s *Smart) recordFailureLocked(name string, now time.Time) {
+	if !s.graceUntil.IsZero() && now.Before(s.graceUntil) {
+		return
+	}
+	if !s.outage.first.IsZero() && (now.Sub(s.outage.last) > smartOutageGap || now.Sub(s.outage.first) > smartOutageWindowMax) {
+		s.resetOutageWindowLocked()
+	}
+	if s.outage.fails == nil {
+		s.outage.fails = map[string]int{}
+		s.outage.prev = map[string]outagePrevFail{}
+		s.outage.first = now
+	}
+	if s.outage.on {
+		s.outage.fails[name]++
+		s.outage.last = now
+		return
+	}
+	st := s.stateOf(name)
+	if _, seen := s.outage.prev[name]; !seen {
+		s.outage.prev[name] = outagePrevFail{streak: st.failStreak, lastFail: st.lastFail}
+	}
+	st.observeFailure(now)
+	s.outage.fails[name]++
+	s.outage.last = now
+	s.markStateDirtyLocked()
+	if len(s.outage.fails) >= smartOutageMinNodes {
+		// Enough distinct members failed back-to-back with no success in
+		// between: the local network is down, so the whole window's strikes
+		// (including the ones just recorded) are rolled back and further
+		// failures in this cluster are not recorded at all.
+		for member, prev := range s.outage.prev {
+			if ms := s.states[member]; ms != nil {
+				ms.failStreak = prev.streak
+				ms.lastFail = prev.lastFail
+			}
+		}
+		s.outage.on = true
+		s.markStateDirtyLocked()
+	}
+}
+
+// resetOutageWindowLocked clears the failure-cluster window. Caller must
+// hold s.mu.
+func (s *Smart) resetOutageWindowLocked() {
+	s.outage = smartOutageWindow{}
 }
 
 // invalidateRankCacheLocked forces the next connection to rebuild the ranking;
@@ -2143,6 +2403,7 @@ func (s *Smart) reportRetransmit(name string, delta sockstat.TCPStats, baseOK bo
 	if hasRTT {
 		st.observeSocketRTT(delta.RTT, delta.RTTVar, now)
 	}
+	s.markStateDirtyLocked()
 	s.mu.Unlock()
 }
 
@@ -2294,7 +2555,7 @@ func (s *Smart) selectPeriodicHealthCheckBatch(candidates []C.Proxy, url string)
 		items = append(items, meta{
 			proxy:    p,
 			usage:    usage,
-			score:    s.scoreOfSnapLocked(name, snaps[i].delay, st, now),
+			score:    s.scoreOfSnapLocked(p, snaps[i].delay, st, now),
 			lastTest: lastTest,
 		})
 	}
