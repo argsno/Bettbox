@@ -1291,7 +1291,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "内蔵スクリプトでプロキシグループとルールを生成します",
     ),
     "managedNodeTip": MessageLookupByLibrary.simpleMessage(
-      "地域グループが存在しない場合は通常のノードとして使用されます。",
+      "前置プロキシが存在しない場合は通常のノードとして使用されます。",
     ),
     "managedOptions": MessageLookupByLibrary.simpleMessage("デフォルトのオプション"),
     "managedOptionsDesc": m54,
@@ -1600,6 +1600,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "outboundMode": MessageLookupByLibrary.simpleMessage("アウトバウンドモード"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage(
       "ルーティングルールを追加",
+    ),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage("起動後すぐに接続"),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "プロキシの起動時や設定の再読み込み後にすぐネットワークへ参加",
     ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "IPv4 アドレスを自動割り当て（ipv4 で手動指定も可）",

@@ -1538,7 +1538,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Generate proxy groups and rules with the built-in script",
     ),
     "managedNodeTip": MessageLookupByLibrary.simpleMessage(
-      "When the region group does not exist, the node is used as a regular node.",
+      "When the front proxy does not exist, the node is used as a regular node.",
     ),
     "managedOptions": MessageLookupByLibrary.simpleMessage("Default options"),
     "managedOptionsDesc": m54,
@@ -1915,6 +1915,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "outboundMode": MessageLookupByLibrary.simpleMessage("Outbound Mode"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage(
       "Add routing rules",
+    ),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage(
+      "Connect on start",
+    ),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "Join the network as soon as the proxy starts or the config reloads",
     ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "Auto-assign IPv4 address, or set ipv4 manually",

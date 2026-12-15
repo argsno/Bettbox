@@ -1163,7 +1163,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "loose": MessageLookupByLibrary.simpleMessage("寬鬆"),
     "managedMode": MessageLookupByLibrary.simpleMessage("託管模式"),
     "managedModeDesc": MessageLookupByLibrary.simpleMessage("使用內建腳本產生代理組與規則"),
-    "managedNodeTip": MessageLookupByLibrary.simpleMessage("地區群組不存在時按一般節點使用"),
+    "managedNodeTip": MessageLookupByLibrary.simpleMessage("前置代理不存在時按一般節點使用"),
     "managedOptions": MessageLookupByLibrary.simpleMessage("預設選項"),
     "managedOptionsDesc": m54,
     "manualInput": MessageLookupByLibrary.simpleMessage("手動輸入"),
@@ -1442,6 +1442,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "otherSettingsDesc": MessageLookupByLibrary.simpleMessage("修改增強工具設定"),
     "outboundMode": MessageLookupByLibrary.simpleMessage("出站模式"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage("新增分流規則"),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage("啟動後立即連線"),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "代理啟動或設定重新載入後立即加入組網",
+    ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "自動分配 IPv4 位址，也可改用 ipv4 手動指定",
     ),

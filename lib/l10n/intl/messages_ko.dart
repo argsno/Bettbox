@@ -1291,7 +1291,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "내장 스크립트로 프록시 그룹과 규칙을 생성합니다",
     ),
     "managedNodeTip": MessageLookupByLibrary.simpleMessage(
-      "지역 그룹이 없으면 일반 노드로 사용됩니다.",
+      "전치 프록시가 없으면 일반 노드로 사용됩니다.",
     ),
     "managedOptions": MessageLookupByLibrary.simpleMessage("기본 옵션"),
     "managedOptionsDesc": m54,
@@ -1603,6 +1603,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "otherSettingsDesc": MessageLookupByLibrary.simpleMessage("향상된 도구 설정 수정"),
     "outboundMode": MessageLookupByLibrary.simpleMessage("아웃바운드 모드"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage("라우팅 규칙 추가"),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage("시작 후 바로 연결"),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "프록시 시작 또는 설정 다시 로드 후 바로 네트워크에 참여",
+    ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "IPv4 주소 자동 할당 또는 ipv4로 직접 지정",
     ),

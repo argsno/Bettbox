@@ -1554,7 +1554,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "ساخت گروه‌های پروکسی و قوانین با اسکریپت داخلی",
     ),
     "managedNodeTip": MessageLookupByLibrary.simpleMessage(
-      "اگر گروه منطقه وجود نداشته باشد، گره به‌صورت عادی استفاده می‌شود.",
+      "اگر پراکسی پیشین وجود نداشته باشد، گره به‌صورت عادی استفاده می‌شود.",
     ),
     "managedOptions": MessageLookupByLibrary.simpleMessage("گزینه‌های پیش‌فرض"),
     "managedOptionsDesc": m54,
@@ -1935,6 +1935,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "outboundMode": MessageLookupByLibrary.simpleMessage("حالت خروجی"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage(
       "افزودن قوانین مسیریابی",
+    ),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage(
+      "اتصال هنگام شروع",
+    ),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "بلافاصله پس از شروع پراکسی یا بارگذاری مجدد پیکربندی به شبکه بپیوندد",
     ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "تخصیص خودکار نشانی IPv4 یا تنظیم دستی با ipv4",

@@ -1236,7 +1236,7 @@ class GlobalState {
       },
       'geodata-loader': 'memconservative',
       'geodata-mode': false,
-      'global-ua': patchConfig.globalUa,
+      'global-ua': patchConfig.globalUa ?? packageInfo.ua,
     };
 
     final scriptActive = _groupSwitchesIgnored(profile);

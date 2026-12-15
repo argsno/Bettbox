@@ -144,6 +144,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 		backendInitCh: make(chan struct{}),
 	}
 	outbound.dialer = option.NewDialer(outbound.DialOptions())
+	dialPrefer := tailscaleDialPrefer(option.DialerProxy, option.IPVersion)
 	outbound.server = &tsnet.Server{
 		Dir:        option.StateDir,
 		Hostname:   option.Hostname,
@@ -151,7 +152,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 		ControlURL: option.ControlURL,
 		Ephemeral:  option.Ephemeral,
 		SystemDialer: func(ctx context.Context, network, address string) (net.Conn, error) {
-			if err := tailscaleCheckIPVersion(network, address, option.IPVersion, false); err != nil {
+			if err := tailscaleCheckIPVersion(network, address, dialPrefer, false); err != nil {
 				return nil, err
 			}
 			log.Debugln("[Tailscale](%s) SystemDialer: start dial %s %s", option.Name, network, address)
@@ -170,14 +171,14 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 			} else {
 				rAddrPort = netip.AddrPortFrom(netip.IPv4Unspecified(), 0)
 			}
-			pc, err := outbound.dialer.ListenPacket(ctx, network, address, rAddrPort)
+			pc, err := tailscaleListenPacket(ctx, outbound.dialer, option.Name, option.DialerProxy, network, address, rAddrPort)
 			log.Debugln("[Tailscale](%s) SystemPacketListener: finish listen %s %s, err: %v", option.Name, network, address, err)
 			return pc, err
 		},
 		ExtraRootCAs: ca.GetCertPool(),
 		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
-			ips, err := tailscaleLookup(ctx, host, option.IPVersion)
+			ips, err := tailscaleLookup(ctx, host, dialPrefer)
 			log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
 			return ips, err
 		},

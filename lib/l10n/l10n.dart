@@ -12019,10 +12019,10 @@ class AppLocalizations {
     );
   }
 
-  /// `When the region group does not exist, the node is used as a regular node.`
+  /// `When the front proxy does not exist, the node is used as a regular node.`
   String get managedNodeTip {
     return Intl.message(
-      'When the region group does not exist, the node is used as a regular node.',
+      'When the front proxy does not exist, the node is used as a regular node.',
       name: 'managedNodeTip',
       desc: '',
       args: [],
@@ -12515,6 +12515,26 @@ class AppLocalizations {
     return Intl.message(
       'Not started, connects on first use',
       name: 'overlayIdle',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Connect on start`
+  String get overlayAutoConnect {
+    return Intl.message(
+      'Connect on start',
+      name: 'overlayAutoConnect',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Join the network as soon as the proxy starts or the config reloads`
+  String get overlayAutoConnectDesc {
+    return Intl.message(
+      'Join the network as soon as the proxy starts or the config reloads',
+      name: 'overlayAutoConnectDesc',
       desc: '',
       args: [],
     );

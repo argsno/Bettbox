@@ -1596,7 +1596,7 @@ class MessageLookup extends MessageLookupByLibrary {
       "Группы прокси и правила создаются встроенным скриптом",
     ),
     "managedNodeTip": MessageLookupByLibrary.simpleMessage(
-      "Если группы региона нет, узел используется как обычный.",
+      "Если входного прокси нет, узел используется как обычный.",
     ),
     "managedOptions": MessageLookupByLibrary.simpleMessage(
       "Параметры по умолчанию",
@@ -1991,6 +1991,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "outboundMode": MessageLookupByLibrary.simpleMessage("Маршрутизация"),
     "overlayAddRoutingRules": MessageLookupByLibrary.simpleMessage(
       "Добавить правила маршрутизации",
+    ),
+    "overlayAutoConnect": MessageLookupByLibrary.simpleMessage(
+      "Подключать при запуске",
+    ),
+    "overlayAutoConnectDesc": MessageLookupByLibrary.simpleMessage(
+      "Входить в сеть сразу после запуска прокси или перезагрузки конфигурации",
     ),
     "overlayCommentEasytierDhcp": MessageLookupByLibrary.simpleMessage(
       "Автоназначение IPv4-адреса (или задайте ipv4 вручную)",

@@ -323,31 +323,57 @@ type nodeDomainSet struct {
 	wild     map[string][][]string
 }
 
-func newNodeDomainSet(proxies []map[string]any) *nodeDomainSet {
+func newNodeDomainSet(proxies []map[string]any, hosts map[string]any) *nodeDomainSet {
 	set := &nodeDomainSet{exact: map[string]bool{}, suffixes: map[string]bool{}, proper: map[string]bool{}}
+	mapping := newDomainPatterns()
+	for key, value := range hosts {
+		if target := hostValue(value); target != "" {
+			mapping.add(key, strings.ToLower(target))
+		}
+	}
 	for _, proxy := range proxies {
 		server, ok := proxy["server"].(string)
 		if !ok {
 			continue
 		}
 		domain := strings.ToLower(server)
-		if domain == "" || isIpAddress(domain) || set.exact[domain] {
-			continue
-		}
-		set.exact[domain] = true
-		set.order = append(set.order, domain)
-		set.suffixes[domain] = true
-		for rest := domain; ; {
-			index := strings.IndexByte(rest, '.')
-			if index < 0 {
-				break
-			}
-			rest = rest[index+1:]
-			set.suffixes[rest] = true
-			set.proper[rest] = true
-		}
+		set.add(domain)
+		set.add(hostsDomainTarget(mapping, domain))
 	}
 	return set
+}
+
+func hostsDomainTarget(mapping *domainPatterns, domain string) string {
+	target := ""
+	for range 8 {
+		value, ok := mapping.find(domain)
+		if !ok {
+			return target
+		}
+		if isIpAddress(value) {
+			return ""
+		}
+		target, domain = value, value
+	}
+	return ""
+}
+
+func (s *nodeDomainSet) add(domain string) {
+	if domain == "" || isIpAddress(domain) || s.exact[domain] {
+		return
+	}
+	s.exact[domain] = true
+	s.order = append(s.order, domain)
+	s.suffixes[domain] = true
+	for rest := domain; ; {
+		index := strings.IndexByte(rest, '.')
+		if index < 0 {
+			break
+		}
+		rest = rest[index+1:]
+		s.suffixes[rest] = true
+		s.proper[rest] = true
+	}
 }
 
 func (s *nodeDomainSet) matches(pattern string) bool {
@@ -417,7 +443,7 @@ func domainSuffix(domain string) (string, bool) {
 func deriveNodeDns(dns *config.RawDNS, hosts map[string]any, proxies []map[string]any) nodeDnsResult {
 	result := nodeDnsResult{Policy: orderedmap.New[string, any](), Hosts: map[string]any{}}
 	isListen := listenMatcher(dns.Listen)
-	domains := newNodeDomainSet(proxies)
+	domains := newNodeDomainSet(proxies, hosts)
 
 	seen := map[string]bool{}
 	for _, server := range slices.Concat(dns.NameServer, dns.ProxyServerNameserver) {
