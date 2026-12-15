@@ -156,10 +156,10 @@ class ProxyCard extends StatelessWidget {
   Widget _buildProxyNameWithIcon(
     WidgetRef ref, {
     required Widget nameWidget,
-    required bool showComputedMark,
+    required bool showMark,
   }) {
     Widget wrapPadding(Widget child) {
-      if (showComputedMark) {
+      if (showMark) {
         return Padding(padding: const EdgeInsets.only(right: 28), child: child);
       }
       return child;
@@ -357,10 +357,19 @@ class ProxyCard extends StatelessWidget {
         final hasActions = _hasActions;
         final isComputedMatch =
             groupType.isComputedSelected && _isComputedMatch(ref);
+        final isSmartPick =
+            isSelected &&
+            !isComputedMatch &&
+            groupType == GroupType.URLTest &&
+            ref.watch(
+              proxiesStyleSettingProvider.select(
+                (state) => state.delayStability && state.smartTakeover,
+              ),
+            );
         final proxyNameWidget = _buildProxyNameWithIcon(
           ref,
           nameWidget: nameTextWidget,
-          showComputedMark: isComputedMatch,
+          showMark: isComputedMatch || isSmartPick,
         );
         final card = Stack(
           children: [
@@ -383,11 +392,15 @@ class ProxyCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (isComputedMatch)
-              const Positioned(
+            if (isComputedMatch || isSmartPick)
+              Positioned(
                 top: 0,
                 right: 0,
-                child: _ProxyComputedMarkIcon(),
+                child: _ProxyMarkIcon(
+                  isComputedMatch
+                      ? Icons.lock_outline
+                      : Icons.auto_awesome_rounded,
+                ),
               ),
           ],
         );
@@ -513,8 +526,10 @@ class _SmartMemberBadge extends ConsumerWidget {
   }
 }
 
-class _ProxyComputedMarkIcon extends StatelessWidget {
-  const _ProxyComputedMarkIcon();
+class _ProxyMarkIcon extends StatelessWidget {
+  final IconData icon;
+
+  const _ProxyMarkIcon(this.icon);
 
   @override
   Widget build(BuildContext context) {
@@ -529,7 +544,7 @@ class _ProxyComputedMarkIcon extends StatelessWidget {
           color: colorScheme.secondaryContainer,
         ),
         child: Icon(
-          context.resolveIcon(Icons.lock_outline),
+          context.resolveIcon(icon),
           size: 18,
           color: colorScheme.onSecondaryContainer,
         ),

@@ -172,7 +172,7 @@ func newTestSmartWithProxies(proxies ...C.Proxy) *Smart {
 		TestTimeout: 1000,
 		Providers:   []P.ProxyProvider{&fakeProvider{proxies: proxies}},
 	})
-	s.testUrl = C.DefaultTestURL
+	s.testUrl = C.DefaultTestURL()
 	return s
 }
 
@@ -1222,7 +1222,7 @@ func TestSmartRankingCacheFollowsMembership(t *testing.T) {
 		TestTimeout: 1000,
 		Providers:   []P.ProxyProvider{provider},
 	})
-	s.testUrl = C.DefaultTestURL
+	s.testUrl = C.DefaultTestURL()
 	metadata := &C.Metadata{Host: "members.example.com"}
 
 	if order := s.orderedCandidates(metadata, false); len(order) != 1 {
@@ -1393,7 +1393,7 @@ func TestSmartUnwrapFallbacks(t *testing.T) {
 			EmptyFallback: fallback,
 			Providers:     []P.ProxyProvider{&fakeProvider{}},
 		})
-		s.testUrl = C.DefaultTestURL
+		s.testUrl = C.DefaultTestURL()
 
 		if got := s.Unwrap(nil, false); got != fallback {
 			t.Fatalf("an empty group must unwrap to its fallback, got %v", got)

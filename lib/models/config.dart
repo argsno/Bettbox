@@ -212,6 +212,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(true) bool closeConnections,
     @Default(true) bool logAiSearch,
     @Default(defaultTestUrl) String testUrl,
+    @Default(false) bool overrideTestUrl,
     @Default(true) bool showStartSwitch,
     @Default(StartSwitchStyle.outlined) StartSwitchStyle startSwitchStyle,
     String? startSwitchOnLabel,
@@ -423,6 +424,10 @@ abstract class ProxiesStyle with _$ProxiesStyle {
     @Default(ProxiesIconStyle.none) ProxiesIconStyle iconStyle,
     @Default(ProxyCardType.expand) ProxyCardType cardType,
     @Default(DelayAnimationType.pulse) DelayAnimationType delayAnimation,
+    @Default(DelayChartMode.scatter) DelayChartMode delayChartMode,
+    @Default(false) bool delayStability,
+    @Default(false) bool smartTakeover,
+    @Default(true) bool smartNetwork,
     @Default(true) bool syncDelayAnimation,
     @Default({}) Map<String, String> iconMap,
     @Default(defaultDelayTestConcurrency)

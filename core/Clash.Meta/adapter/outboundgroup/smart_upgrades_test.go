@@ -403,7 +403,7 @@ func TestSmartCloseCancelsInFlightProbe(t *testing.T) {
 	defer func() { probeServiceFunc = origProbe }()
 
 	p := newFakeProxy("US-1", 100)
-	s, err := NewSmart(GroupCommonOption{Name: "AI", URL: C.DefaultTestURL}, SmartOption{Service: "openai"}, p, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{p}}})
+	s, err := NewSmart(GroupCommonOption{Name: "AI", URL: C.DefaultTestURL()}, SmartOption{Service: "openai"}, p, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{p}}})
 	if err != nil {
 		t.Fatalf("NewSmart failed: %v", err)
 	}

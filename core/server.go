@@ -11,11 +11,17 @@ import (
 	"net"
 	"strconv"
 	"sync"
+
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 var (
 	conn   net.Conn
 	connMu sync.Mutex
+
+	requestQueueMu      sync.Mutex
+	requestQueue        []*statistic.TrackerInfo
+	requestQueueRunning bool
 )
 
 func (result ActionResult) send() {
@@ -34,11 +40,47 @@ func sendMessage(message Message) {
 	result.send()
 }
 
+func sendRequestMessage(info *statistic.TrackerInfo) {
+	requestQueueMu.Lock()
+	if len(requestQueue) >= maxRequestHistory {
+		requestQueueMu.Unlock()
+		return
+	}
+	requestQueue = append(requestQueue, info)
+	if requestQueueRunning {
+		requestQueueMu.Unlock()
+		return
+	}
+	requestQueueRunning = true
+	requestQueueMu.Unlock()
+	go drainRequestQueue()
+}
+
+func drainRequestQueue() {
+	for {
+		requestQueueMu.Lock()
+		batch := requestQueue
+		requestQueue = nil
+		if len(batch) == 0 {
+			requestQueueRunning = false
+			requestQueueMu.Unlock()
+			return
+		}
+		requestQueueMu.Unlock()
+		for _, info := range batch {
+			sendMessage(Message{
+				Type: RequestMessage,
+				Data: info,
+			})
+		}
+	}
+}
+
 func writeFrame(w io.Writer, data []byte) error {
-	frame := make([]byte, 4+len(data))
-	binary.LittleEndian.PutUint32(frame, uint32(len(data)))
-	copy(frame[4:], data)
-	_, err := w.Write(frame)
+	var length [4]byte
+	binary.LittleEndian.PutUint32(length[:], uint32(len(data)))
+	buffers := net.Buffers{length[:], data}
+	_, err := buffers.WriteTo(w)
 	return err
 }
 
@@ -109,7 +151,7 @@ func startServer(arg string) {
 			Method: action.Method,
 		}
 
-		go handleAction(action, result)
+		dispatchAction(action, result)
 	}
 }
 

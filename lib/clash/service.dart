@@ -166,6 +166,14 @@ class ClashService extends ClashHandlerInterface {
   }
 
   Future<void> _doRestart() async {
+    if (!_isDestroying && !_coreLost && socketCompleter.isCompleted) {
+      _isShuttingDownCore = true;
+      try {
+        await super.shutdown().catchError((_) => false);
+      } finally {
+        _isShuttingDownCore = false;
+      }
+    }
     isStarting = true;
     _isDestroying = false;
     _coreLost = false;
@@ -445,22 +453,6 @@ class ClashService extends ClashHandlerInterface {
     process?.kill();
     process = null;
     return true;
-  }
-
-  Future<bool> checkCoreHealth({
-    Duration timeout = const Duration(seconds: 2),
-  }) async {
-    if (_isDestroying || globalState.isExiting || isStarting) return false;
-    if (!socketCompleter.isCompleted) return false;
-    try {
-      final result = await invoke<bool>(
-        method: ActionMethod.getIsInit,
-        timeout: timeout,
-      );
-      return result == true;
-    } catch (_) {
-      return false;
-    }
   }
 
   @override

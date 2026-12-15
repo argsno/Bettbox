@@ -96,6 +96,10 @@ _CoreState _$CoreStateFromJson(Map<String, dynamic> json) => _CoreState(
   trafficStats: TrafficStatsOptions.fromJson(
     json['traffic-stats'] as Map<String, dynamic>,
   ),
+  delayHistory: json['delay-history'] as bool? ?? false,
+  smartPick: json['smart-pick'] as bool? ?? false,
+  smartNetwork: json['smart-network'] as bool? ?? false,
+  networkKey: json['network-key'] as String? ?? '',
 );
 
 Map<String, dynamic> _$CoreStateToJson(_CoreState instance) =>
@@ -105,6 +109,10 @@ Map<String, dynamic> _$CoreStateToJson(_CoreState instance) =>
       'current-profile-name': instance.currentProfileName,
       'bypass-domain': instance.bypassDomain,
       'traffic-stats': instance.trafficStats,
+      'delay-history': instance.delayHistory,
+      'smart-pick': instance.smartPick,
+      'smart-network': instance.smartNetwork,
+      'network-key': instance.networkKey,
     };
 
 _AndroidVpnOptions _$AndroidVpnOptionsFromJson(Map<String, dynamic> json) =>
@@ -208,6 +216,7 @@ const _$AppMessageTypeEnumMap = {
   AppMessageType.iperf: 'iperf',
   AppMessageType.localPing: 'localPing',
   AppMessageType.traceroute: 'traceroute',
+  AppMessageType.tunForwarding: 'tunForwarding',
 };
 
 _InvokeMessage _$InvokeMessageFromJson(Map<String, dynamic> json) =>
@@ -402,6 +411,11 @@ const _$ActionMethodEnumMap = {
   ActionMethod.testNode: 'testNode',
   ActionMethod.getOverlayStatus: 'getOverlayStatus',
   ActionMethod.pruneOverlay: 'pruneOverlay',
+  ActionMethod.getDelayHistory: 'getDelayHistory',
+  ActionMethod.getDelayRanking: 'getDelayRanking',
+  ActionMethod.getDelayHistoryUsage: 'getDelayHistoryUsage',
+  ActionMethod.clearDelayHistory: 'clearDelayHistory',
+  ActionMethod.clearDelayScope: 'clearDelayScope',
   ActionMethod.setState: 'setState',
   ActionMethod.startTun: 'startTun',
   ActionMethod.stopTun: 'stopTun',

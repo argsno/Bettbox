@@ -368,6 +368,7 @@ class _ProxyGroupsListState extends ConsumerState<_ProxyGroupsList>
       return cached.$3;
     }
     final sortedProxies = isExpand ? group.all : const <Proxy>[];
+    final isTranslucent = WallpaperScope.translucencyOf(context) != null;
     final rowCount = (sortedProxies.length / widget.columns).ceil();
 
     final sliver = SliverPadding(
@@ -378,18 +379,18 @@ class _ProxyGroupsListState extends ConsumerState<_ProxyGroupsList>
         spacing: 8,
         pinnedInset: _pinnedInset,
         headerRadius: 16,
-        pinnedShadow: BoxShadow(
-          color: Colors.black.withValues(
-            alpha: context.colorScheme.brightness == Brightness.light
-                ? 0.10
-                : 0.32,
-          ),
-          blurRadius: 14,
-          offset: const Offset(0, 4),
-        ),
-        pinnedFill: WallpaperScope.translucencyOf(context) == null
+        pinnedShadow: isTranslucent
             ? null
-            : (color: context.colorScheme.cardColor, radius: 20),
+            : BoxShadow(
+                color: Colors.black.withValues(
+                  alpha: context.colorScheme.brightness == Brightness.light
+                      ? 0.10
+                      : 0.32,
+                ),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+        pinnedFade: isTranslucent ? 36 : 0,
         header: SizedBox(
           height: headerHeight,
           child: _GroupHeader(
@@ -491,6 +492,14 @@ class _GroupHeader extends ConsumerWidget {
         .getSafeValue('');
 
     final selectedProxyIcon = ref.watch(proxyIconProvider(selectedProxyName));
+    final isSmart =
+        group.type == GroupType.URLTest &&
+        ref.watch(
+          proxiesStyleSettingProvider.select(
+            (state) => state.delayStability && state.smartTakeover,
+          ),
+        ) &&
+        ref.watch(getProxyNameProvider(group.name)) != group.now;
 
     final expandIcon = CommonExpandIcon(
       expand: isExpand,
@@ -543,7 +552,19 @@ class _GroupHeader extends ConsumerWidget {
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      Text(group.type.name, style: labelLightStyle),
+                      if (isSmart) ...[
+                        Icon(
+                          context.resolveIcon(Icons.auto_awesome_rounded),
+                          size: globalState.measure.labelMediumHeight,
+                          color: primaryColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          appLocalizations.smartGroupType,
+                          style: labelLightStyle?.copyWith(color: primaryColor),
+                        ),
+                      ] else
+                        Text(group.type.name, style: labelLightStyle),
                       if (selectedProxyName.isNotEmpty) ...[
                         Text('  •  ', style: labelLightStyle),
                         if (selectedProxyIcon.isNotEmpty) ...[

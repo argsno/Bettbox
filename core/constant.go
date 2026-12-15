@@ -31,13 +31,14 @@ type GetConfigParams struct {
 }
 
 type ExportConfigParams struct {
-	Path            string `json:"path"`
-	AgeSecretKey    string `json:"age-secret-key"`
-	Output          string `json:"output"`
-	ExpandProviders bool   `json:"expand-providers"`
-	ProvidersPath   string `json:"providers-path"`
-	Refresh         bool   `json:"refresh"`
-	NodeDns         bool   `json:"node-dns"`
+	Path            string           `json:"path"`
+	AgeSecretKey    string           `json:"age-secret-key"`
+	Output          string           `json:"output"`
+	ExpandProviders bool             `json:"expand-providers"`
+	ProvidersPath   string           `json:"providers-path"`
+	Refresh         bool             `json:"refresh"`
+	NodeDns         bool             `json:"node-dns"`
+	Nodes           []map[string]any `json:"nodes"`
 }
 
 type InitParams struct {
@@ -213,6 +214,11 @@ const (
 	startToolProxyMethod                 Method = "startToolProxy"
 	stopToolProxyMethod                  Method = "stopToolProxy"
 	ageCryptMethod                       Method = "ageCrypt"
+	getDelayHistoryMethod                Method = "getDelayHistory"
+	getDelayRankingMethod                Method = "getDelayRanking"
+	getDelayHistoryUsageMethod           Method = "getDelayHistoryUsage"
+	clearDelayHistoryMethod              Method = "clearDelayHistory"
+	clearDelayScopeMethod                Method = "clearDelayScope"
 )
 
 type Method string
@@ -235,6 +241,7 @@ const (
 	DelaysMessage        MessageType = "delays"
 	GroupsChangedMessage MessageType = "groupsChanged"
 	RequestMessage       MessageType = "request"
+	TunForwardingMessage MessageType = "tunForwarding"
 )
 
 func (message *Message) Json() (string, error) {

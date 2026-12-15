@@ -271,14 +271,14 @@ func TestSmartPeriodicHealthCheckSamplesLargePool(t *testing.T) {
 		proxies[i] = &timedFakeProxy{fakeProxy: fp, lastTest: lastTest}
 	}
 
-	hc := provider.NewHealthCheck(proxies, C.DefaultTestURL, 5000, 300, true, nil)
+	hc := provider.NewHealthCheck(proxies, C.DefaultTestURL(), 5000, 300, true, nil)
 	pd, err := provider.NewCompatibleProvider("LargeSmart", proxies, hc)
 	if err != nil {
 		t.Fatalf("NewCompatibleProvider failed: %v", err)
 	}
 	defer pd.Close()
 
-	s, err := NewSmart(GroupCommonOption{Name: "LargeSmart", URL: C.DefaultTestURL}, SmartOption{}, proxies[0], []P.ProxyProvider{pd})
+	s, err := NewSmart(GroupCommonOption{Name: "LargeSmart", URL: C.DefaultTestURL()}, SmartOption{}, proxies[0], []P.ProxyProvider{pd})
 	if err != nil {
 		t.Fatalf("NewSmart failed: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestSmartPeriodicHealthCheckSamplesLargePool(t *testing.T) {
 		}
 	}
 
-	batch := s.selectPeriodicHealthCheckBatch(proxies, C.DefaultTestURL)
+	batch := s.selectPeriodicHealthCheckBatch(proxies, C.DefaultTestURL())
 	if len(batch) != smartHealthCheckSubsetLimit {
 		t.Fatalf("expected subset of %d members for 20-member group, got %d", smartHealthCheckSubsetLimit, len(batch))
 	}
@@ -313,7 +313,7 @@ func TestSmartPeriodicHealthCheckSamplesLargePool(t *testing.T) {
 	}
 
 	// Small pools (<= 12) test every member.
-	small := s.selectPeriodicHealthCheckBatch(proxies[:10], C.DefaultTestURL)
+	small := s.selectPeriodicHealthCheckBatch(proxies[:10], C.DefaultTestURL())
 	if len(small) != 10 {
 		t.Fatalf("small group must test all 10 members, got %d", len(small))
 	}
@@ -368,7 +368,7 @@ func TestAvoidInAutomaticGroups(t *testing.T) {
 		ClearAvoidedProxies()
 		fast := newFakeProxy("Fast", 30)
 		slow := newFakeProxy("Slow", 150)
-		u, err := NewURLTest(GroupCommonOption{Name: "Auto", URL: C.DefaultTestURL}, URLTestOption{Tolerance: 100}, fast, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{fast, slow}}})
+		u, err := NewURLTest(GroupCommonOption{Name: "Auto", URL: C.DefaultTestURL()}, URLTestOption{Tolerance: 100}, fast, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{fast, slow}}})
 		if err != nil {
 			t.Fatalf("NewURLTest failed: %v", err)
 		}
@@ -390,7 +390,7 @@ func TestAvoidInAutomaticGroups(t *testing.T) {
 		ClearAvoidedProxies()
 		first := newFakeProxy("First", 30)
 		second := newFakeProxy("Second", 80)
-		f, err := NewFallback(GroupCommonOption{Name: "FB", URL: C.DefaultTestURL}, FallbackOption{}, first, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{first, second}}})
+		f, err := NewFallback(GroupCommonOption{Name: "FB", URL: C.DefaultTestURL()}, FallbackOption{}, first, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{first, second}}})
 		if err != nil {
 			t.Fatalf("NewFallback failed: %v", err)
 		}
@@ -412,7 +412,7 @@ func TestAvoidInAutomaticGroups(t *testing.T) {
 		ClearAvoidedProxies()
 		a := newFakeProxy("A", 50)
 		b := newFakeProxy("B", 50)
-		lb, err := NewLoadBalance(GroupCommonOption{Name: "LB", URL: C.DefaultTestURL}, LoadBalanceOption{Strategy: "round-robin"}, a, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{a, b}}})
+		lb, err := NewLoadBalance(GroupCommonOption{Name: "LB", URL: C.DefaultTestURL()}, LoadBalanceOption{Strategy: "round-robin"}, a, []P.ProxyProvider{&fakeProvider{proxies: []C.Proxy{a, b}}})
 		if err != nil {
 			t.Fatalf("NewLoadBalance failed: %v", err)
 		}
