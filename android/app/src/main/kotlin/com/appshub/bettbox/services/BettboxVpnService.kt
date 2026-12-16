@@ -212,11 +212,9 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
         lastNotificationText = null
 
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                stopForeground(true)
-            }
+            // STOP_FOREGROUND_REMOVE exists from API 24 and minSdk is 24, so
+            // the deprecated boolean overload needs no fallback branch.
+            stopForeground(STOP_FOREGROUND_REMOVE)
         }.onFailure { Log.e(TAG, "Failed to stop foreground: ${it.message}") }
 
         runCatching {

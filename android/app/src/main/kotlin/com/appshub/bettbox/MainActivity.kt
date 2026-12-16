@@ -35,8 +35,9 @@ class MainActivity : FlutterActivity() {
             return true
         }
         val packageManager = context.packageManager
+        // FEATURE_TELEVISION is deprecated since API 31; LeanBack plus the UI
+        // mode check above already cover TV detection.
         return packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                || packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

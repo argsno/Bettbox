@@ -142,6 +142,10 @@ data object VpnPlugin {
 
     fun hasPhysicalNetwork(): Boolean = getActivePhysicalNetworks().isNotEmpty()
 
+    // allNetworks is deprecated from API 31 in favor of a NetworkCallback
+    // snapshot, but this is only the fallback when that snapshot is empty;
+    // registering a callback just for it would outgrow the helper.
+    @Suppress("DEPRECATION")
     private fun getActivePhysicalNetworks(): Set<Network> {
         val current = networks
         if (current.isNotEmpty()) return current
