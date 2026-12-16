@@ -91,10 +91,11 @@ func TestSmartLatencyDevPenalty(t *testing.T) {
 	}
 }
 
-// A cluster of failures across many members with no success is a
-// local outage, not per-node guilt; failures after a success count again.
+// Failures across many members are held; when both arbitration probes fail
+// the local outage is not blamed on the nodes, and later traffic counts again.
 
 func TestSmartOutageClusterSuppressesFailures(t *testing.T) {
+	blockSmartProbes(t)
 	proxies := make([]C.Proxy, 0, 6)
 	names := []string{"o0", "o1", "o2", "o3", "o4", "o5"}
 	for _, name := range names {
@@ -103,30 +104,40 @@ func TestSmartOutageClusterSuppressesFailures(t *testing.T) {
 	s := newTestSmartWithProxies(proxies...)
 	md := &C.Metadata{Host: "example.com"}
 
-	// Two distinct failures alone still count.
-	s.reportFailure("o0", md)
-	s.reportFailure("o1", md)
-	if s.states["o0"].failStreak != 1 || s.states["o1"].failStreak != 1 {
-		t.Fatalf("isolated failures must be recorded, got o0=%d o1=%d",
-			s.states["o0"].failStreak, s.states["o1"].failStreak)
+	for _, name := range names {
+		s.reportFailure(name, md, time.Second, false)
 	}
-
-	// Fail the rest inside the same window: the cluster is an outage and the
-	// whole window (including the first two) must be rolled back.
-	for _, name := range names[2:] {
-		s.reportFailure(name, md)
+	s.mu.RLock()
+	arb1 := s.arb
+	held := len(s.pending)
+	s.mu.RUnlock()
+	if arb1 == nil || held == 0 {
+		t.Fatalf("failures must be held for arbitration, arb=%+v pending=%d", arb1, held)
+	}
+	s.finishArbitration(arb1.token, arb1.epoch, false, false)
+	s.mu.RLock()
+	arb2 := s.arb
+	s.mu.RUnlock()
+	if arb2 != nil {
+		s.finishArbitration(arb2.token, arb2.epoch, false, false)
+	}
+	s.mu.RLock()
+	left := len(s.pending)
+	s.mu.RUnlock()
+	if left != 0 {
+		t.Fatalf("all covered failures must be dropped, pending=%d", left)
 	}
 	for _, name := range names {
-		if st := s.states[name]; st != nil && st.failStreak != 0 {
-			t.Fatalf("outage failures must not stick to %s, streak=%d", name, st.failStreak)
+		if st := s.states[name]; st != nil && st.failures != 0 {
+			t.Fatalf("outage failures must not stick to %s, failures=%v", name, st.failures)
 		}
 	}
 
-	// A success ends the outage window; the next failure counts again.
+	// After a success, a corroborated failure counts again.
 	s.reportLatencyWithGen("o0", md, 100, 0, false)
-	s.reportFailure("o0", md)
-	if s.states["o0"].failStreak != 1 {
-		t.Fatalf("failure after a success must count, streak=%d", s.states["o0"].failStreak)
+	s.reportFailure("o0", md, time.Second, true)
+	if st := s.states["o0"]; st == nil || st.failures != 1 {
+		t.Fatalf("failure after a success must count, got %+v", st)
 	}
 }
 
@@ -141,9 +152,12 @@ func TestSmartImportGraceSuppressesFailures(t *testing.T) {
 	s := newTestSmartWithProxies(proxies...)
 	s.ImportStateFrom(prev)
 
-	s.reportFailure("g0", &C.Metadata{Host: "example.com"})
-	if got := s.states["g0"].failStreak; got != 0 {
-		t.Fatalf("failure inside the import grace window must not record, streak=%d", got)
+	s.reportFailure("g0", &C.Metadata{Host: "example.com"}, time.Second, false)
+	if st := s.states["g0"]; st != nil && st.failures != 0 {
+		t.Fatalf("failure inside the import grace window must not record, got %+v", st)
+	}
+	if len(s.pending) != 0 {
+		t.Fatalf("failure inside the import grace window must not be held, pending=%d", len(s.pending))
 	}
 }
 
@@ -257,7 +271,7 @@ func TestSmartNetworkChangeAgesStateAndDropsVerdicts(t *testing.T) {
 	s := newTestSmartWithProxies(p0)
 	s.service = "openai"
 	st := &smartPolicyState{score: 100, lastSample: now}
-	st.observeFailure(now)
+	st.observeFailure(now, 600)
 	s.states["n0"] = st
 	s.verdicts["n0"] = serviceVerdict{known: true, region: "US", at: now}
 	s.sites["example.com"] = &smartSiteRecord{updated: now}
@@ -272,8 +286,8 @@ func TestSmartNetworkChangeAgesStateAndDropsVerdicts(t *testing.T) {
 	if len(s.sites) != 0 {
 		t.Fatalf("site memory must be cleared on network change, got %v", s.sites)
 	}
-	if st.inCooldown(now) {
-		t.Fatal("failure cooldown must be aged out by a network change")
+	if st.penalized(now) {
+		t.Fatal("failure penalty must be aged out of the visible band by a network change")
 	}
 	if !(after < before) {
 		t.Fatalf("aged state must relax toward fallback: before=%v after=%v", before, after)
@@ -294,7 +308,7 @@ func TestSmartExplorePrefersUnsampled(t *testing.T) {
 		st := &smartPolicyState{}
 		st.observeLatency(score, now)
 		if cooldown {
-			st.observeFailure(now)
+			st.observeFailure(now, 1000)
 		}
 		s.states[name] = st
 	}
@@ -313,31 +327,6 @@ func TestSmartExplorePrefersUnsampled(t *testing.T) {
 		idx, ok := s.exploreCandidateLocked(ranked, nil, now)
 		if !ok || idx != 2 {
 			t.Fatalf("exploration must pick the unsampled member p2, got idx=%d ok=%v", idx, ok)
-		}
-	}
-}
-
-// Attempts at a 9s trickle must not hold one outage window open forever:
-// beyond the window cap the recorded strikes stand.
-
-func TestSmartOutageWindowCapExpires(t *testing.T) {
-	names := []string{"w0", "w1", "w2", "w3", "w4"}
-	proxies := make([]C.Proxy, 0, len(names))
-	for _, name := range names {
-		proxies = append(proxies, newFakeProxy(name, 100))
-	}
-	s := newTestSmartWithProxies(proxies...)
-	base := time.Now()
-	for i, name := range names {
-		s.mu.Lock()
-		s.recordFailureLocked(name, base.Add(time.Duration(i)*9*time.Second))
-		s.mu.Unlock()
-	}
-	// The fifth failure lands 36s after the window opened: past the cap the
-	// window resets first, so the earlier strikes stand instead of rolling back.
-	for _, name := range names {
-		if got := s.states[name].failStreak; got != 1 {
-			t.Fatalf("%s must keep its recorded strike past the window cap, got %d", name, got)
 		}
 	}
 }

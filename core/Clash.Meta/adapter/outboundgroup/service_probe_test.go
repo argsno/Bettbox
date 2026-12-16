@@ -970,7 +970,7 @@ func TestSmartServiceGroupSticksToRecentSiteMember(t *testing.T) {
 	}
 }
 
-func TestSmartStickyPickTakesMostRecentSuccess(t *testing.T) {
+func TestSmartStickyPickStaysUntilCurrentFails(t *testing.T) {
 	a := newFakeProxy("A", 100)
 	b := newFakeProxy("B", 110)
 	s := newTestSmartWithProxies(a, b)
@@ -982,15 +982,19 @@ func TestSmartStickyPickTakesMostRecentSuccess(t *testing.T) {
 	s.lastProbe = now
 
 	for i := 0; i < 16; i++ {
-		if order := s.orderedCandidates(metadata, false); order[0].Name() != "B" {
-			t.Fatalf("the most recent success must win, got %v", names(order))
+		if order := s.orderedCandidates(metadata, false); order[0].Name() != "A" {
+			t.Fatalf("a later success must not steal the site while the current member still works, got %v", names(order))
 		}
+	}
+	s.reportFailure("A", metadata, time.Second, true)
+	if order := s.orderedCandidates(metadata, false); order[0].Name() != "B" {
+		t.Fatalf("the site must move once its current member fails, got %v", names(order))
 	}
 }
 
-func TestSmartStickyMemberOutOfBandIsNotPinned(t *testing.T) {
+func TestSmartStickyMemberOutOfBandStaysPinned(t *testing.T) {
 	best := newFakeProxy("Best", 100)
-	degraded := newFakeProxy("Degraded", 300) // 3x the best: outside even the hit band
+	degraded := newFakeProxy("Degraded", 300) // 3x the best: slow but it worked for this site
 	s := newTestSmartWithProxies(best, degraded)
 	s.service = "openai"
 	metadata := &C.Metadata{Host: "out-of-band.example.com"}
@@ -999,8 +1003,8 @@ func TestSmartStickyMemberOutOfBandIsNotPinned(t *testing.T) {
 	s.lastProbe = now
 
 	for i := 0; i < 8; i++ {
-		if order := s.orderedCandidates(metadata, false); order[0].Name() != "Best" {
-			t.Fatalf("an out-of-band member must not be pinned, got %v", names(order))
+		if order := s.orderedCandidates(metadata, false); order[0].Name() != "Degraded" {
+			t.Fatalf("a site member with a fresh hit must stay pinned until it fails, got %v", names(order))
 		}
 	}
 }

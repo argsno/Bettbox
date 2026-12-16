@@ -96,10 +96,11 @@ func TestSmartBlackHoleSubTimeoutFallsBackAndPenalizes(t *testing.T) {
 	if elapsed >= 1400*time.Millisecond {
 		t.Fatalf("fallback took too long (%v); sub-timeout did not bound first attempt", elapsed)
 	}
+	settleArbitrations(t, s)
 	s.mu.RLock()
 	st := s.states["Blackhole"]
 	s.mu.RUnlock()
-	if st == nil || st.failStreak != 1 {
+	if st == nil || st.failures != 1 {
 		t.Fatalf("black-hole timeout must penalize node, got %+v", st)
 	}
 }
@@ -127,12 +128,13 @@ func TestSmartNeedHandshakeFirstWriteFailureReportsFailure(t *testing.T) {
 		t.Fatalf("expected first write handshake error")
 	}
 	_ = conn.Close()
+	settleArbitrations(t, s)
 
 	s.mu.RLock()
 	st := s.states["EarlyBad"]
 	genAfter := s.rankGen
 	s.mu.RUnlock()
-	if st == nil || st.failStreak != 1 {
+	if st == nil || st.failures != 1 {
 		t.Fatalf("NeedHandshake first-write failure must record node failure, got %+v", st)
 	}
 	if genAfter <= genBefore {

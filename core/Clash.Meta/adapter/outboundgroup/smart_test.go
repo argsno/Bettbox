@@ -276,24 +276,22 @@ func TestSmartFailurePenalty(t *testing.T) {
 	st.observeLatency(100, now)
 	base := st.effectiveScore(smartUnknownScore, now)
 
-	st.observeFailure(now)
-	if got := st.effectiveScore(smartUnknownScore, now); got <= base {
-		t.Fatalf("failure must worsen the effective score, got %v base %v", got, base)
+	st.observeFailure(now, 1000)
+	if got := st.effectiveScore(smartUnknownScore, now); math.Abs(got-(base+1000)) > 0.001 {
+		t.Fatalf("failure must add its cost, got %v base %v", got, base)
 	}
 
-	later := now.Add(smartFailCooldown + time.Second)
-	// The penalty must expire, leaving only the normal aging of the latency
-	// sample toward the fallback.
+	later := now.Add(smartFailHalfLife)
 	reference := &smartPolicyState{}
 	reference.observeLatency(100, now)
-	wantExpired := reference.effectiveScore(smartUnknownScore, later)
-	if got := st.effectiveScore(smartUnknownScore, later); math.Abs(got-wantExpired) > 0.001 {
-		t.Fatalf("failure penalty must expire with the cooldown, got %v want %v", got, wantExpired)
+	want := reference.effectiveScore(smartUnknownScore, later) + 500
+	if got := st.effectiveScore(smartUnknownScore, later); math.Abs(got-want) > 0.001 {
+		t.Fatalf("failure penalty must halve per half-life, got %v want %v", got, want)
 	}
 
-	st.observeLatency(100, later)
-	if st.failStreak != 0 {
-		t.Fatalf("success must reset the failure streak, got %d", st.failStreak)
+	st.observeSuccess(later)
+	if got := st.failurePenalty(later); math.Abs(got-250) > 0.001 {
+		t.Fatalf("a success must offset the decayed failure, got %v want 250", got)
 	}
 }
 
@@ -409,54 +407,20 @@ func TestSmartLossDecay(t *testing.T) {
 	}
 }
 
-func TestSmartFailureCooldownGrowth(t *testing.T) {
+func TestSmartFailureSuccessOffset(t *testing.T) {
 	now := time.Now()
 	st := &smartPolicyState{}
-	st.observeFailure(now)
-	if st.failStreak != 1 || st.failCooldown() != smartFailCooldown {
-		t.Fatalf("the first failure must start a one-minute cooldown, got streak %d cooldown %v", st.failStreak, st.failCooldown())
+	st.observeFailure(now, 1000)
+	if st.failures != 1 || !approxEq(st.failurePenalty(now), 1000, 1e-6) {
+		t.Fatalf("first failure must cost its elapsed time, got failures=%v penalty=%v", st.failures, st.failurePenalty(now))
 	}
-
-	second := now.Add(30 * time.Second) // still inside the first cooldown
-	st.observeFailure(second)
-	if st.failStreak != 2 {
-		t.Fatalf("a failure inside the cooldown must extend the streak, got %d", st.failStreak)
+	st.observeSuccess(now)
+	if !approxEq(st.failurePenalty(now), 500, 1e-6) {
+		t.Fatalf("one success must halve F/(S+1), got %v", st.failurePenalty(now))
 	}
-	if st.failCooldown() != 2*smartFailCooldown {
-		t.Fatalf("the cooldown must double per streak, got %v", st.failCooldown())
-	}
-
-	// The grown cooldown keeps the penalty alive past the old one-minute window.
-	if got := st.effectiveScore(smartUnknownScore, second.Add(30*time.Second)); got <= smartUnknownScore {
-		t.Fatalf("the failure penalty must survive the grown cooldown, got %v", got)
-	}
-	expired := second.Add(2*smartFailCooldown + time.Second)
-	if got := st.effectiveScore(smartUnknownScore, expired); got != smartUnknownScore {
-		t.Fatalf("the failure penalty must expire after the grown cooldown, got %v", got)
-	}
-
-	// The cooldown is capped at smartFailCooldownMax.
-	capped := &smartPolicyState{}
-	for i := 0; i < 6; i++ {
-		capped.observeFailure(now.Add(time.Duration(i) * time.Second))
-	}
-	if capped.failStreak != 6 {
-		t.Fatalf("fast failures must keep extending the streak, got %d", capped.failStreak)
-	}
-	if capped.failCooldown() != smartFailCooldownMax {
-		t.Fatalf("the cooldown must cap at the maximum, got %v", capped.failCooldown())
-	}
-
-	// A failure after the current cooldown elapsed starts a new streak.
-	reset := &smartPolicyState{}
-	reset.observeFailure(now)
-	reset.observeFailure(now.Add(30 * time.Second))
-	if reset.failCooldown() != 2*smartFailCooldown {
-		t.Fatalf("test setup: expected a two-minute cooldown, got %v", reset.failCooldown())
-	}
-	reset.observeFailure(now.Add(30*time.Second + 2*smartFailCooldown + time.Second))
-	if reset.failStreak != 1 {
-		t.Fatalf("a failure after the cooldown must reset the streak, got %d", reset.failStreak)
+	st.observeFailure(now, 1000)
+	if !approxEq(st.failurePenalty(now), 1000, 1e-6) {
+		t.Fatalf("second failure with one success must be F/(S+1)*T, got %v", st.failurePenalty(now))
 	}
 }
 
@@ -516,9 +480,9 @@ func TestSmartPolicyPriorityPenaltiesKeepFullWeight(t *testing.T) {
 	}
 
 	// A premium factor must not discount observed damage: the failure penalty
-	// is added after the factor, so it stays at 600ms rather than 300ms.
-	st.observeFailure(now)
-	if got, want := s.scoreOf(premium, st, now), 200+smartFailPenalty; math.Abs(got-want) > 0.001 {
+	// is added after the factor, so it stays at 1000ms rather than 500ms.
+	st.observeFailure(now, 1000)
+	if got, want := s.scoreOf(premium, st, now), 200.0+1000.0; math.Abs(got-want) > 0.001 {
 		t.Fatalf("the failure penalty must keep its full weight, got %v want %v", got, want)
 	}
 
@@ -694,14 +658,20 @@ func TestSmartGeneralGroupKeepsPerSiteMemory(t *testing.T) {
 		}
 	}
 
-	// Once another policy becomes clearly faster (outside the 40% widened band),
-	// the site moves to the clearly faster member.
+	// Another policy becoming clearly faster must NOT move the site: it leaves
+	// only when the working site member fails.
 	best.delay = 50
 	s.mu.Lock()
 	s.invalidateRankCacheLocked()
 	s.mu.Unlock()
+	if order := s.orderedCandidates(&C.Metadata{Host: "hit.example.com"}, false); order[0].Name() != "Slower" {
+		t.Fatalf("site must stick even when another policy is clearly faster, got %s", order[0].Name())
+	}
+
+	// A booked failure for the site releases the stickiness and Best takes over.
+	s.reportFailure("Slower", &C.Metadata{Host: "hit.example.com"}, time.Second, true)
 	if order := s.orderedCandidates(&C.Metadata{Host: "hit.example.com"}, false); order[0].Name() != "Best" {
-		t.Fatalf("a clearly faster policy must take over the site, got %s", order[0].Name())
+		t.Fatalf("a site failure must release the sticky member, got %s", order[0].Name())
 	}
 
 	// Another site never served by Slower keeps the plain band, so the slower
@@ -771,7 +741,7 @@ func TestSmartScoreOfUsesURLTestFallback(t *testing.T) {
 		t.Fatalf("many real samples must take precedence, got %v", got)
 	}
 
-	st.observeFailure(now)
+	st.observeFailure(now, 1000)
 	if got := s.scoreOf(proxy, st, now); got <= 270 {
 		t.Fatalf("failure must be reflected, got %v", got)
 	}
@@ -810,13 +780,13 @@ func TestSmartConnCloseFailureSemantics(t *testing.T) {
 		if err := sc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
-		if st := s.states["A"]; st != nil && st.failStreak != 0 {
+		if st := s.states["A"]; st != nil && st.failures != 0 {
 			t.Fatalf("a fast caller cancel without read error must not fail the node, got %+v", st)
 		}
 	})
 
 	t.Run("write then close after wait before read", func(t *testing.T) {
-		s := newTestSmart()
+		s := newTestSmartWithProxies(newFakeProxy("A", 100))
 		conn := &fakeConn{}
 		sc := newSmartConn(conn, s, "A", metadata, time.Now(), 0).(*smartConn)
 
@@ -827,8 +797,9 @@ func TestSmartConnCloseFailureSemantics(t *testing.T) {
 		if err := sc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
+		settleArbitrations(t, s)
 		st := s.states["A"]
-		if st == nil || st.failStreak != 1 {
+		if st == nil || st.failures != 1 {
 			t.Fatalf("an unanswered request past the wait window must fail the node, got %+v", st)
 		}
 		record := s.sites[getKey(metadata)]
@@ -838,7 +809,7 @@ func TestSmartConnCloseFailureSemantics(t *testing.T) {
 	})
 
 	t.Run("write then read error then close", func(t *testing.T) {
-		s := newTestSmart()
+		s := newTestSmartWithProxies(newFakeProxy("A", 100))
 		conn := &fakeConn{readErr: errors.New("connection reset by peer")}
 		sc := newSmartConn(conn, s, "A", metadata, time.Now(), 0).(*smartConn)
 
@@ -851,8 +822,9 @@ func TestSmartConnCloseFailureSemantics(t *testing.T) {
 		if err := sc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
+		settleArbitrations(t, s)
 		st := s.states["A"]
-		if st == nil || st.failStreak != 1 {
+		if st == nil || st.failures != 1 {
 			t.Fatalf("a read error after write must fail the node immediately, got %+v", st)
 		}
 	})
@@ -871,7 +843,7 @@ func TestSmartConnCloseFailureSemantics(t *testing.T) {
 		if err := sc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
-		if st := s.states["A"]; st == nil || st.failStreak != 0 {
+		if st := s.states["A"]; st == nil || st.failures != 0 {
 			t.Fatalf("an answered request must not fail the node, got %+v", st)
 		}
 	})
@@ -982,8 +954,8 @@ func TestSmartReportLatencyLimitsAndRemembersSite(t *testing.T) {
 	metadata := &C.Metadata{Host: "slow.example.com"}
 
 	s.reportLatency("Slow", metadata, 45_000)
-	if _, ok := s.states["Slow"]; ok {
-		t.Fatalf("an out-of-range sample must not create a latency score, got %+v", s.states["Slow"])
+	if st := s.states["Slow"]; st != nil && st.score != 0 {
+		t.Fatalf("an out-of-range sample must not create a latency score, got %+v", st)
 	}
 	record := s.sites[getKey(metadata)]
 	if record == nil || record.proxies["Slow"] == nil || record.proxies["Slow"].lastSuccess.IsZero() {
@@ -1008,20 +980,22 @@ func TestSmartHealthCheckResetsOnlyAliveProxies(t *testing.T) {
 	now := time.Now()
 	s.mu.Lock()
 	aliveState := s.stateOf("Alive")
-	aliveState.observeFailure(now)
+	aliveState.observeFailure(now, 1000)
 	deadState := s.stateOf("Dead")
-	deadState.observeFailure(now)
+	deadState.observeFailure(now, 1000)
+	aliveBefore := aliveState.failurePenalty(now)
+	deadBefore := deadState.failurePenalty(now)
 	s.mu.Unlock()
 
 	s.healthCheck()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if aliveState.failStreak != 0 {
-		t.Fatalf("a successful health check must clear the alive policy's streak, got %d", aliveState.failStreak)
+	if aliveAfter := aliveState.failurePenalty(now); aliveAfter >= aliveBefore {
+		t.Fatalf("a successful health check must offset the alive policy's penalty: %v -> %v", aliveBefore, aliveAfter)
 	}
-	if deadState.failStreak != 1 {
-		t.Fatalf("a dead policy must keep its streak, got %d", deadState.failStreak)
+	if deadAfter := deadState.failurePenalty(now); !approxEq(deadAfter, deadBefore, 1e-6) {
+		t.Fatalf("a dead policy must keep its penalty: %v -> %v", deadBefore, deadAfter)
 	}
 }
 
@@ -1087,8 +1061,9 @@ func TestSmartDialContextFailureClassification(t *testing.T) {
 		if _, err := s.DialContext(context.Background(), metadata); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("dial must return the node deadline, got %v", err)
 		}
+		settleArbitrations(t, s)
 		st := s.states["A"]
-		if st == nil || st.failStreak != 1 {
+		if st == nil || st.failures != 1 {
 			t.Fatalf("a node deadline with a live caller context must fail the node, got %+v", st)
 		}
 		record := s.sites[getKey(metadata)]
@@ -1105,8 +1080,9 @@ func TestSmartDialContextFailureClassification(t *testing.T) {
 		if _, err := s.DialContext(context.Background(), metadata); err == nil {
 			t.Fatalf("dial must fail")
 		}
+		settleArbitrations(t, s)
 		st := s.states["B"]
-		if st == nil || st.failStreak != 1 {
+		if st == nil || st.failures != 1 {
 			t.Fatalf("a node error must still fail the node, got %+v", st)
 		}
 	})
@@ -1190,7 +1166,7 @@ func TestSmartRankingCacheSharesStateReads(t *testing.T) {
 		t.Fatalf("a cached ranking must not re-read alive state: %d -> %d", aliveReads, got)
 	}
 
-	s.reportFailure("Fast", metadata)
+	s.reportFailure("Fast", metadata, 0, true)
 	s.orderedCandidates(metadata, false)
 	if got := fast.delayReads.Load() + slow.delayReads.Load(); got == delayReads {
 		t.Fatalf("a failure must invalidate the cached ranking")
@@ -1453,7 +1429,8 @@ func TestSmartDialContextRetriesByCandidate(t *testing.T) {
 		if err != nil || conn == nil {
 			t.Fatalf("a node error must still fall back to the next candidate, got conn %v err %v", conn, err)
 		}
-		if st := s.states["Failing"]; st == nil || st.failStreak != 1 {
+		settleArbitrations(t, s)
+		if st := s.states["Failing"]; st == nil || st.failures != 1 {
 			t.Fatalf("a node error must fail the node once, got %+v", st)
 		}
 		if st := s.states["Working"]; st == nil || st.decayedUsage(time.Now()) <= 0 {
@@ -1494,7 +1471,8 @@ func TestSmartDialContextRetriesByCandidate(t *testing.T) {
 		if err != nil || conn == nil {
 			t.Fatalf("a node deadline must fall back to the next candidate, got conn %v err %v", conn, err)
 		}
-		if st := s.states["Stopped"]; st == nil || st.failStreak != 1 {
+		settleArbitrations(t, s)
+		if st := s.states["Stopped"]; st == nil || st.failures != 1 {
 			t.Fatalf("a node deadline with a live caller context must fail the node, got %+v", st)
 		}
 		if working.dialCalls != 1 {
@@ -1548,7 +1526,8 @@ func TestSmartListenPacketSkipsNonUDPAndRetries(t *testing.T) {
 	if failing.listenCalls != 1 || working.listenCalls != 1 {
 		t.Fatalf("listen calls mismatch: failing %d working %d", failing.listenCalls, working.listenCalls)
 	}
-	if st := s.states["Failing"]; st == nil || st.failStreak != 1 {
+	settleArbitrations(t, s)
+	if st := s.states["Failing"]; st == nil || st.failures != 1 {
 		t.Fatalf("a node error must fail the UDP member, got %+v", st)
 	}
 	if st := s.states["Working"]; st == nil || st.decayedUsage(time.Now()) <= 0 {
@@ -1618,7 +1597,8 @@ func TestSmartListenPacketIgnoresNonNodeErrors(t *testing.T) {
 		if err != nil || pc == nil {
 			t.Fatalf("a node deadline must fall back to the next UDP candidate, got pc %v err %v", pc, err)
 		}
-		if st := s.states["Stopped"]; st == nil || st.failStreak != 1 {
+		settleArbitrations(t, s)
+		if st := s.states["Stopped"]; st == nil || st.failures != 1 {
 			t.Fatalf("a node deadline with a live caller context must fail the node, got %+v", st)
 		}
 		if working.listenCalls != 1 {
@@ -1669,13 +1649,13 @@ func TestSmartPacketConnCloseFailureSemantics(t *testing.T) {
 		if err := pc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
-		if st := s.states["A"]; st != nil && st.failStreak != 0 {
+		if st := s.states["A"]; st != nil && st.failures != 0 {
 			t.Fatalf("a fast unidirectional UDP close must not fail the node, got %+v", st)
 		}
 	})
 
 	t.Run("write then close after wait before read", func(t *testing.T) {
-		s := newTestSmart()
+		s := newTestSmartWithProxies(newFakeProxy("A", 100))
 		pc := newSmartPacketConn(&fakePacketConn{}, s, "A", metadata, time.Now(), 0).(*smartPacketConn)
 
 		if _, err := pc.WriteTo([]byte("query"), nil); err != nil {
@@ -1685,8 +1665,9 @@ func TestSmartPacketConnCloseFailureSemantics(t *testing.T) {
 		if err := pc.Close(); err != nil {
 			t.Fatalf("close failed: %v", err)
 		}
+		settleArbitrations(t, s)
 		st := s.states["A"]
-		if st == nil || st.failStreak != 1 {
+		if st == nil || st.failures != 1 {
 			t.Fatalf("an unanswered UDP session past the wait window must fail the node, got %+v", st)
 		}
 		record := s.sites[getKey(metadata)]
@@ -1709,7 +1690,7 @@ func TestSmartPacketConnCloseFailureSemantics(t *testing.T) {
 			t.Fatalf("close failed: %v", err)
 		}
 		st := s.states["A"]
-		if st == nil || st.failStreak != 0 {
+		if st == nil || st.failures != 0 {
 			t.Fatalf("an answered UDP session must not fail the node, got %+v", st)
 		}
 		if st.score <= 0 {
@@ -1737,7 +1718,7 @@ func TestSmartPacketConnWaitReadFromMarksData(t *testing.T) {
 	if err := pc.Close(); err != nil {
 		t.Fatalf("close failed: %v", err)
 	}
-	if st := s.states["A"]; st == nil || st.failStreak != 0 {
+	if st := s.states["A"]; st == nil || st.failures != 0 {
 		t.Fatalf("WaitReadFrom data must count as answered, got %+v", st)
 	}
 }

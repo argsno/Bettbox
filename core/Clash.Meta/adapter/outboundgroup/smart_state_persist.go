@@ -49,20 +49,26 @@ var deletePersistedVerdictsHook = func(prefix string) {
 // persistedSmartState is the on-disk form of one member's policy state.
 // Timestamps are Unix milliseconds; SavedAt drives the TTL check on load.
 type persistedSmartState struct {
-	Name        string  `json:"name"`
-	Fingerprint string  `json:"fingerprint"`
-	Score       float64 `json:"score,omitempty"`
-	LastSample  int64   `json:"lastSample,omitempty"`
-	Samples     float64 `json:"samples,omitempty"`
-	LatDev      float64 `json:"latDev,omitempty"`
-	LatDevAt    int64   `json:"latDevAt,omitempty"`
-	LossPenalty float64 `json:"lossPenalty,omitempty"`
-	LossAt      int64   `json:"lossAt,omitempty"`
-	Jitter      float64 `json:"jitter,omitempty"`
-	JitterAt    int64   `json:"jitterAt,omitempty"`
-	FailStreak  int     `json:"failStreak,omitempty"`
-	LastFail    int64   `json:"lastFail,omitempty"`
-	SavedAt     int64   `json:"savedAt"`
+	Name           string  `json:"name"`
+	Fingerprint    string  `json:"fingerprint"`
+	Score          float64 `json:"score,omitempty"`
+	LastSample     int64   `json:"lastSample,omitempty"`
+	Samples        float64 `json:"samples,omitempty"`
+	LatDev         float64 `json:"latDev,omitempty"`
+	LatDevAt       int64   `json:"latDevAt,omitempty"`
+	LossPenalty    float64 `json:"lossPenalty,omitempty"`
+	LossAt         int64   `json:"lossAt,omitempty"`
+	Jitter         float64 `json:"jitter,omitempty"`
+	JitterAt       int64   `json:"jitterAt,omitempty"`
+	Successes      float64 `json:"successes,omitempty"`
+	Failures       float64 `json:"failures,omitempty"`
+	FailCountedAt  int64   `json:"failCountedAt,omitempty"`
+	FailureCostMs  float64 `json:"failureCostMs,omitempty"`
+	SilentFailures float64 `json:"silentFailures,omitempty"`
+	// Legacy fields kept read-only so older persisted states migrate.
+	FailStreak int   `json:"failStreak,omitempty"`
+	LastFail   int64 `json:"lastFail,omitempty"`
+	SavedAt    int64 `json:"savedAt"`
 }
 
 // smartNodeFingerprint identifies a node by type and address so a renamed
@@ -105,7 +111,7 @@ func timeFromMilli(ms int64) time.Time {
 // hasData reports whether the state carries anything worth persisting.
 func (st *smartPolicyState) hasData() bool {
 	return st.score > 0 || st.lossPenalty > 0 || st.jitterPenalty > 0 ||
-		st.latDev > 0 || st.failStreak > 0 || st.usage > 0
+		st.latDev > 0 || st.successes > 0 || st.failures > 0 || st.failureCostMs > 0 || st.usage > 0
 }
 
 // ageBy shifts every timestamp back by d, aging the state as if d had passed
@@ -122,7 +128,7 @@ func (st *smartPolicyState) ageBy(d time.Duration) {
 	st.latDevUpdated = shift(st.latDevUpdated)
 	st.lossUpdated = shift(st.lossUpdated)
 	st.jitterUpdated = shift(st.jitterUpdated)
-	st.lastFail = shift(st.lastFail)
+	st.failCountedAt = shift(st.failCountedAt)
 	st.usageUpdated = shift(st.usageUpdated)
 }
 
@@ -189,20 +195,23 @@ func (s *Smart) persistStatesNow(store smartStateStore) {
 			continue
 		}
 		payload, err := json.Marshal(persistedSmartState{
-			Name:        name,
-			Fingerprint: fingerprint,
-			Score:       st.score,
-			LastSample:  timeToMilli(st.lastSample),
-			Samples:     st.samples,
-			LatDev:      st.latDev,
-			LatDevAt:    timeToMilli(st.latDevUpdated),
-			LossPenalty: st.lossPenalty,
-			LossAt:      timeToMilli(st.lossUpdated),
-			Jitter:      st.jitterPenalty,
-			JitterAt:    timeToMilli(st.jitterUpdated),
-			FailStreak:  st.failStreak,
-			LastFail:    timeToMilli(st.lastFail),
-			SavedAt:     now.UnixMilli(),
+			Name:           name,
+			Fingerprint:    fingerprint,
+			Score:          st.score,
+			LastSample:     timeToMilli(st.lastSample),
+			Samples:        st.samples,
+			LatDev:         st.latDev,
+			LatDevAt:       timeToMilli(st.latDevUpdated),
+			LossPenalty:    st.lossPenalty,
+			LossAt:         timeToMilli(st.lossUpdated),
+			Jitter:         st.jitterPenalty,
+			JitterAt:       timeToMilli(st.jitterUpdated),
+			Successes:      st.successes,
+			Failures:       st.failures,
+			FailCountedAt:  timeToMilli(st.failCountedAt),
+			FailureCostMs:  st.failureCostMs,
+			SilentFailures: st.silentFailures,
+			SavedAt:        now.UnixMilli(),
 		})
 		if err != nil {
 			continue
@@ -269,7 +278,7 @@ func (s *Smart) loadPersistedStatesFrom(store smartStateStore, proxies []C.Proxy
 		// rewrites SavedAt for every member, which would keep idle members
 		// alive forever.
 		newest := saved.LastSample
-		for _, activity := range []int64{saved.LatDevAt, saved.LossAt, saved.JitterAt, saved.LastFail} {
+		for _, activity := range []int64{saved.LatDevAt, saved.LossAt, saved.JitterAt, saved.FailCountedAt, saved.LastFail} {
 			if activity > newest {
 				newest = activity
 			}
@@ -300,18 +309,39 @@ func (s *Smart) loadPersistedStatesFrom(store smartStateStore, proxies []C.Proxy
 		if s.states == nil {
 			s.states = make(map[string]*smartPolicyState)
 		}
+		failures := saved.Failures
+		failCountedAt := timeFromMilli(saved.FailCountedAt)
+		failureCostMs := saved.FailureCostMs
+		if failures == 0 && saved.FailStreak > 0 {
+			failures = float64(saved.FailStreak)
+			if failCountedAt.IsZero() {
+				failCountedAt = timeFromMilli(saved.LastFail)
+			}
+			if failureCostMs <= 0 {
+				failureCostMs = smartFailCostMinMs
+			}
+		}
+		if failures > 0 && failureCostMs <= 0 {
+			failureCostMs = smartFailCostMinMs
+		}
+		if failures > 0 && failCountedAt.IsZero() {
+			failCountedAt = timeFromMilli(saved.LastFail)
+		}
 		s.states[name] = &smartPolicyState{
-			score:         score,
-			lastSample:    timeFromMilli(saved.LastSample),
-			samples:       saved.Samples,
-			latDev:        saved.LatDev,
-			latDevUpdated: timeFromMilli(saved.LatDevAt),
-			lossPenalty:   saved.LossPenalty,
-			lossUpdated:   timeFromMilli(saved.LossAt),
-			jitterPenalty: saved.Jitter,
-			jitterUpdated: timeFromMilli(saved.JitterAt),
-			failStreak:    saved.FailStreak,
-			lastFail:      timeFromMilli(saved.LastFail),
+			score:          score,
+			lastSample:     timeFromMilli(saved.LastSample),
+			samples:        saved.Samples,
+			latDev:         saved.LatDev,
+			latDevUpdated:  timeFromMilli(saved.LatDevAt),
+			lossPenalty:    saved.LossPenalty,
+			lossUpdated:    timeFromMilli(saved.LossAt),
+			jitterPenalty:  saved.Jitter,
+			jitterUpdated:  timeFromMilli(saved.JitterAt),
+			successes:      saved.Successes,
+			failures:       failures,
+			failCountedAt:  failCountedAt,
+			failureCostMs:  failureCostMs,
+			silentFailures: saved.SilentFailures,
 		}
 		restored++
 	}
@@ -358,7 +388,10 @@ func (s *Smart) OnNetworkChanged() {
 	s.lastProbe = time.Time{}
 	s.sites = make(map[string]*smartSiteRecord)
 	s.sitePending = make(map[string]smartPendingPick)
-	s.resetOutageWindowLocked()
+	s.pending = make(map[smartFailureKey]*smartHeldFailure)
+	s.arb = nil
+	s.arbEpoch++
+	s.failedWitnesses = make(map[string]struct{})
 	s.invalidateRankCacheLocked()
 	s.markStateDirtyLocked()
 	service := s.service

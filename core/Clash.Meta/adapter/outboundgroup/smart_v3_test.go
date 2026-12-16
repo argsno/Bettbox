@@ -159,7 +159,7 @@ func TestSmartSilentTimeoutTCPAndRevertOnLateResponse(t *testing.T) {
 	defer func() { smartSilentTimeout = origTimeout }()
 
 	t.Run("silent blackhole fails before close and does not double-count on close", func(t *testing.T) {
-		s := newTestSmart()
+		s := newTestSmartWithProxies(newFakeProxy("Blackhole", 100))
 		meta := &C.Metadata{Host: "silent-tcp.example.com"}
 		sc := newSmartConn(&fakeConn{}, s, "Blackhole", meta, time.Now(), 0).(*smartConn)
 
@@ -167,31 +167,32 @@ func TestSmartSilentTimeoutTCPAndRevertOnLateResponse(t *testing.T) {
 			t.Fatalf("write failed: %v", err)
 		}
 		time.Sleep(80 * time.Millisecond)
+		settleArbitrations(t, s)
 
 		s.mu.RLock()
 		st := s.states["Blackhole"]
-		streakBeforeClose := 0
+		failuresBeforeClose := 0.0
 		if st != nil {
-			streakBeforeClose = st.failStreak
+			failuresBeforeClose = st.failures
 		}
 		s.mu.RUnlock()
-		if streakBeforeClose != 1 {
-			t.Fatalf("silent timeout must record failure before close, got failStreak=%d", streakBeforeClose)
+		if failuresBeforeClose != 1 {
+			t.Fatalf("silent timeout must record failure before close, got failures=%v", failuresBeforeClose)
 		}
 
 		// Close later must not add a second strike.
 		sc.firstWriteNano.Store(time.Now().Add(-time.Second).UnixNano())
 		_ = sc.Close()
 		s.mu.RLock()
-		streakAfterClose := s.states["Blackhole"].failStreak
+		failuresAfterClose := s.states["Blackhole"].failures
 		s.mu.RUnlock()
-		if streakAfterClose != 1 {
-			t.Fatalf("close after silent timeout must not double-count failure, got %d", streakAfterClose)
+		if failuresAfterClose != 1 {
+			t.Fatalf("close after silent timeout must not double-count failure, got %v", failuresAfterClose)
 		}
 	})
 
 	t.Run("late response after silent timeout clears false failure strike", func(t *testing.T) {
-		s := newTestSmart()
+		s := newTestSmartWithProxies(newFakeProxy("SlowLLM", 100))
 		meta := &C.Metadata{Host: "llm.example.com"}
 		sc := newSmartConn(&fakeConn{readData: []byte("late-ok")}, s, "SlowLLM", meta, time.Now(), 0).(*smartConn)
 		defer sc.Close()
@@ -200,10 +201,11 @@ func TestSmartSilentTimeoutTCPAndRevertOnLateResponse(t *testing.T) {
 			t.Fatalf("write failed: %v", err)
 		}
 		time.Sleep(80 * time.Millisecond)
+		settleArbitrations(t, s)
 		s.mu.RLock()
-		if st := s.states["SlowLLM"]; st == nil || st.failStreak != 1 {
+		if st := s.states["SlowLLM"]; st == nil || st.failures != 1 {
 			s.mu.RUnlock()
-			t.Fatalf("expected silent strike before late reply, got %+v", st)
+			t.Fatalf("expected silent failure before late reply, got %+v", st)
 		}
 		s.mu.RUnlock()
 
@@ -217,8 +219,8 @@ func TestSmartSilentTimeoutTCPAndRevertOnLateResponse(t *testing.T) {
 		st := s.states["SlowLLM"]
 		hit, miss := siteStatusRaw(s.sites[getKey(meta)].proxies, "SlowLLM", time.Now())
 		s.mu.RUnlock()
-		if st.failStreak != 0 || !hit || miss {
-			t.Fatalf("late response must revert silent strike and restore site hit, streak=%d hit=%t miss=%t", st.failStreak, hit, miss)
+		if st.failures != 0 || st.successes != 1 || !hit || miss {
+			t.Fatalf("late response must revert silent failure, count one success, and restore site hit, failures=%v successes=%v hit=%t miss=%t", st.failures, st.successes, hit, miss)
 		}
 	})
 }
@@ -228,7 +230,7 @@ func TestSmartSilentTimeoutUDP(t *testing.T) {
 	smartSilentTimeout = 40 * time.Millisecond
 	defer func() { smartSilentTimeout = origTimeout }()
 
-	s := newTestSmart()
+	s := newTestSmartWithProxies(newFakeProxy("UDPSilent", 100))
 	meta := &C.Metadata{Host: "silent-udp.example.com"}
 	pc := newSmartPacketConn(&fakePacketConn{}, s, "UDPSilent", meta, time.Now(), 0).(*smartPacketConn)
 
@@ -236,25 +238,26 @@ func TestSmartSilentTimeoutUDP(t *testing.T) {
 		t.Fatalf("WriteTo failed: %v", err)
 	}
 	time.Sleep(80 * time.Millisecond)
+	settleArbitrations(t, s)
 
 	s.mu.RLock()
 	st := s.states["UDPSilent"]
-	streak := 0
+	failures := 0.0
 	if st != nil {
-		streak = st.failStreak
+		failures = st.failures
 	}
 	s.mu.RUnlock()
-	if streak != 1 {
-		t.Fatalf("UDP silent relay timeout must record failure before close, got %d", streak)
+	if failures != 1 {
+		t.Fatalf("UDP silent relay timeout must record failure before close, got %v", failures)
 	}
 
 	pc.firstWriteNano.Store(time.Now().Add(-time.Second).UnixNano())
 	_ = pc.Close()
 	s.mu.RLock()
-	streakAfter := s.states["UDPSilent"].failStreak
+	failuresAfter := s.states["UDPSilent"].failures
 	s.mu.RUnlock()
-	if streakAfter != 1 {
-		t.Fatalf("UDP close after silent timeout must not double-count failure, got %d", streakAfter)
+	if failuresAfter != 1 {
+		t.Fatalf("UDP close after silent timeout must not double-count failure, got %v", failuresAfter)
 	}
 }
 
@@ -447,10 +450,13 @@ func TestSmartAIServiceSkipsSilentTimeoutButFailsOnUnansweredClose(t *testing.T)
 			time.Sleep(70 * time.Millisecond)
 
 			s.mu.RLock()
-			streak := s.states["US-1"].failStreak
+			failures := 0.0
+			if st := s.states["US-1"]; st != nil {
+				failures = st.failures
+			}
 			s.mu.RUnlock()
-			if streak != 0 {
-				t.Fatalf("%s must not fail on silent timer while connection stays open, got failStreak=%d", svc, streak)
+			if failures != 0 {
+				t.Fatalf("%s must not fail on silent timer while connection stays open, got failures=%v", svc, failures)
 			}
 			if got := s.orderedCandidates(meta, false)[0].Name(); got != "US-1" {
 				t.Fatalf("%s must keep US-1 pinned during LLM thinking, got %q", svc, got)
@@ -463,21 +469,25 @@ func TestSmartAIServiceSkipsSilentTimeoutButFailsOnUnansweredClose(t *testing.T)
 			}
 			time.Sleep(70 * time.Millisecond)
 			s.mu.RLock()
-			streakUDP := s.states["US-1"].failStreak
+			failuresUDP := 0.0
+			if st := s.states["US-1"]; st != nil {
+				failuresUDP = st.failures
+			}
 			s.mu.RUnlock()
-			if streakUDP != 0 {
-				t.Fatalf("%s UDP must not fail on silent timer, got failStreak=%d", svc, streakUDP)
+			if failuresUDP != 0 {
+				t.Fatalf("%s UDP must not fail on silent timer, got failures=%v", svc, failuresUDP)
 			}
 			_ = pc.Close()
 
 			// Closing unanswered past smartUnansweredMinWait MUST still record failure.
 			sc.firstWriteNano.Store(time.Now().Add(-smartUnansweredMinWait - 10*time.Millisecond).UnixNano())
 			_ = sc.Close()
+			settleArbitrations(t, s)
 			s.mu.RLock()
-			streakAfterClose := s.states["US-1"].failStreak
+			failuresAfterClose := s.states["US-1"].failures
 			s.mu.RUnlock()
-			if streakAfterClose != 1 {
-				t.Fatalf("%s must still fail when closed unanswered, got failStreak=%d", svc, streakAfterClose)
+			if failuresAfterClose != 1 {
+				t.Fatalf("%s must still fail when closed unanswered, got failures=%v", svc, failuresAfterClose)
 			}
 		})
 	}
@@ -491,15 +501,16 @@ func TestSmartAIServiceSkipsSilentTimeoutButFailsOnUnansweredClose(t *testing.T)
 			t.Fatalf("write failed: %v", err)
 		}
 		time.Sleep(70 * time.Millisecond)
+		settleArbitrations(t, s)
 		s.mu.RLock()
 		st := s.states["YT-1"]
-		streak := 0
+		failures := 0.0
 		if st != nil {
-			streak = st.failStreak
+			failures = st.failures
 		}
 		s.mu.RUnlock()
-		if streak != 1 {
-			t.Fatalf("youtube must keep 3s silent timeout active, got failStreak=%d", streak)
+		if failures != 1 {
+			t.Fatalf("youtube must keep 3s silent timeout active, got failures=%v", failures)
 		}
 	})
 }
