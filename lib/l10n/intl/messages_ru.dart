@@ -497,10 +497,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "Интервал автообновления (минуты)",
     ),
+    "availability": MessageLookupByLibrary.simpleMessage("Доступно"),
     "avoidProxy": MessageLookupByLibrary.simpleMessage(
       "Избегать в автогруппах",
     ),
-    "availability": MessageLookupByLibrary.simpleMessage("Доступно"),
     "back": MessageLookupByLibrary.simpleMessage("Назад"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "Фоновые значки",
@@ -2662,6 +2662,23 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartNetwork": MessageLookupByLibrary.simpleMessage("Учёт по сети"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "Если включено, записи разделяются по типу текущей сети для более точного переключения Smart",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage(
+      "Чувствительность переключения",
+    ),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("Активный"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "Быстрее переключаться на более производительные узлы",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage(
+      "Сбалансированный",
+    ),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "Баланс между стабильностью и скоростью",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("Ленивый"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "Держаться текущего узла и переключаться только при явном ухудшении",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart-управление"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(

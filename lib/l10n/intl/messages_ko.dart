@@ -422,8 +422,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "자동 업데이트 간격 (분)",
     ),
-    "avoidProxy": MessageLookupByLibrary.simpleMessage("자동 그룹에서 회피"),
     "availability": MessageLookupByLibrary.simpleMessage("가용률"),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage("자동 그룹에서 회피"),
     "back": MessageLookupByLibrary.simpleMessage("뒤로"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage("배경 워터마크"),
     "backup": MessageLookupByLibrary.simpleMessage("백업"),
@@ -2137,6 +2137,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartNetwork": MessageLookupByLibrary.simpleMessage("네트워크별 기록"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "켜면 현재 네트워크 유형별로 기록을 분리하여 더 정확한 Smart 전환을 수행합니다",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage("전환 민감도"),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("적극적"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "더 성능이 좋은 노드로 빠르게 전환합니다",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage("균형"),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "안정성과 속도 사이의 균형을 맞춥니다",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("느긋함"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "현재 노드를 최대한 유지하고 확실히 나빠졌을 때만 전환합니다",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart 제어 모드"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(

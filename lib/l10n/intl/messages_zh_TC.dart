@@ -396,8 +396,8 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoStickyHeader": MessageLookupByLibrary.simpleMessage("展開組吸頂"),
     "autoUpdate": MessageLookupByLibrary.simpleMessage("自動更新"),
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自動更新間隔（分鐘）"),
-    "avoidProxy": MessageLookupByLibrary.simpleMessage("在自動組中避讓"),
     "availability": MessageLookupByLibrary.simpleMessage("可用率"),
+    "avoidProxy": MessageLookupByLibrary.simpleMessage("在自動組中避讓"),
     "back": MessageLookupByLibrary.simpleMessage("返回"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage("背景浮水印"),
     "backup": MessageLookupByLibrary.simpleMessage("備份"),
@@ -1935,6 +1935,19 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartNetwork": MessageLookupByLibrary.simpleMessage("按網路標識記錄"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "開啟後將根據目前網路類型分離記錄，以實現更精準的智能接管邏輯",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage("切換靈敏度"),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("積極"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "更快切換到表現更好的節點",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage("均衡"),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "在穩定和速度之間取得平衡",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("懶惰"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "盡量保持目前節點，只在明顯變差時才切換",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart 接管模式"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(

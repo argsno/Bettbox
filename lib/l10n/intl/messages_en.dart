@@ -483,10 +483,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "Auto update interval (min)",
     ),
+    "availability": MessageLookupByLibrary.simpleMessage("Availability"),
     "avoidProxy": MessageLookupByLibrary.simpleMessage(
       "Avoid in Automatic Groups",
     ),
-    "availability": MessageLookupByLibrary.simpleMessage("Availability"),
     "back": MessageLookupByLibrary.simpleMessage("Back"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "Background Watermark",
@@ -2558,6 +2558,23 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartNetwork": MessageLookupByLibrary.simpleMessage("Per-Network Records"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "When on, records are kept separately for the current network type for more accurate Smart takeover",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage(
+      "Switch Sensitivity",
+    ),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("Active"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "Switch to better-performing nodes sooner",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage(
+      "Balanced",
+    ),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "Balance stability and speed",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("Lazy"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "Stay on the current node and switch only when it gets clearly worse",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart Takeover"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(

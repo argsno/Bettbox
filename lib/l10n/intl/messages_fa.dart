@@ -481,10 +481,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage(
       "فاصله بروزرسانی خودکار (دقیقه)",
     ),
+    "availability": MessageLookupByLibrary.simpleMessage("دسترسی"),
     "avoidProxy": MessageLookupByLibrary.simpleMessage(
       "پرهیز در گروه‌های خودکار",
     ),
-    "availability": MessageLookupByLibrary.simpleMessage("دسترسی"),
     "back": MessageLookupByLibrary.simpleMessage("بازگشت"),
     "backgroundWatermark": MessageLookupByLibrary.simpleMessage(
       "نشان پس‌زمینه",
@@ -2600,6 +2600,21 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartNetwork": MessageLookupByLibrary.simpleMessage("ثبت به تفکیک شبکه"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "با روشن‌کردن، ثبت‌ها بر اساس نوع شبکه فعلی جدا می‌شوند تا جابه‌جایی هوشمند Smart دقیق‌تر شود",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage(
+      "حساسیت جابه‌جایی",
+    ),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("فعال"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "سریع‌تر به گره‌های بهتر جابه‌جا می‌شود",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage("متعادل"),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "تعادل بین پایداری و سرعت",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("تنبل"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "تا حد ممکن روی گره فعلی می‌ماند و فقط هنگام افت آشکار جابه‌جا می‌شود",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("حالت کنترل Smart"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(
