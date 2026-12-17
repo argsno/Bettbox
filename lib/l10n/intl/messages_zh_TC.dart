@@ -1931,6 +1931,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "仅在網路成功連線以後啟動",
     ),
+    "smartDiagnosticLog": MessageLookupByLibrary.simpleMessage("Smart 診斷日誌"),
+    "smartDiagnosticLogDesc": MessageLookupByLibrary.simpleMessage(
+      "記錄 Smart 選路決策與連線結果，僅儲存在本機（不含請求內容），用於事後分析",
+    ),
     "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("按網路標識記錄"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(

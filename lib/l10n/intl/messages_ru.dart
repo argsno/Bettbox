@@ -2658,6 +2658,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "Запуск после успешного подключения к сети",
     ),
+    "smartDiagnosticLog": MessageLookupByLibrary.simpleMessage(
+      "Диагностический журнал Smart",
+    ),
+    "smartDiagnosticLogDesc": MessageLookupByLibrary.simpleMessage(
+      "Локально записывает решения маршрутизации Smart и результаты подключений для последующего анализа (без содержимого запросов).",
+    ),
     "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("Учёт по сети"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(

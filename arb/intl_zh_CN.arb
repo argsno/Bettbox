@@ -1592,5 +1592,7 @@
   "delayHistoryUsage": "本地占用 {size} · 当前配置 {count} 条",
   "delayHistoryOff": "延迟历史记录未开启",
   "delayHistoryOffDesc": "开启后会在本地记录每次测速结果，用于绘制走势和计算健康度，最多保留 7 天",
-  "enable": "开启"
+  "enable": "开启",
+  "smartDiagnosticLog": "Smart 诊断日志",
+  "smartDiagnosticLogDesc": "记录 Smart 选路决策与连接结果，仅保存在本机（不含请求内容），用于事后分析"
 }

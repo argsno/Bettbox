@@ -826,6 +826,7 @@ func (s *Smart) probeServiceMembers(parentCtx context.Context, proxies []C.Proxy
 			defer func() { <-sem }()
 			ctx, cancel := context.WithTimeout(parentCtx, serviceProbeTimeout)
 			defer cancel()
+			probeStart := time.Now()
 			verdict, err := probeServiceFunc(ctx, proxy, service, forced)
 			if parentCtx.Err() != nil {
 				return
@@ -840,6 +841,26 @@ func (s *Smart) probeServiceMembers(parentCtx context.Context, proxies []C.Proxy
 					service, proxy.Name(), verdict.region, verdict.known, verdict.blocked)
 			}
 			mu.Unlock()
+			if smartDiagEnabled.Load() {
+				ev := SmartDiagEvent{
+					E:       "probe",
+					Kind:    "service",
+					Group:   s.Name(),
+					Service: service,
+					Name:    proxy.Name(),
+					Ms:      diagMs(time.Since(probeStart)),
+					Out:     "ok",
+				}
+				if err != nil {
+					ev.Out = "fail"
+					ev.Err = diagErrClass(err)
+				} else {
+					ev.Known = verdict.known
+					ev.Blocked = verdict.blocked
+					ev.Region = verdict.region
+				}
+				emitSmartDiag(ev)
+			}
 		}()
 	}
 	wg.Wait()

@@ -2133,6 +2133,10 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "네트워크 연결 완료 후 시작",
     ),
+    "smartDiagnosticLog": MessageLookupByLibrary.simpleMessage("Smart 진단 로그"),
+    "smartDiagnosticLogDesc": MessageLookupByLibrary.simpleMessage(
+      "Smart 경로 선택과 연결 결과를 기기에만 기록합니다(요청 내용 미포함). 추후 분석용입니다.",
+    ),
     "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("네트워크별 기록"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(

@@ -1592,5 +1592,7 @@
   "delayHistoryUsage": "本機佔用 {size} · 目前設定檔 {count} 筆",
   "delayHistoryOff": "延遲歷史記錄未開啟",
   "delayHistoryOffDesc": "開啟後會在本機記錄每次測速結果，用於繪製走勢和計算健康度，最多保留 7 天",
-  "enable": "開啟"
+  "enable": "開啟",
+  "smartDiagnosticLog": "Smart 診斷日誌",
+  "smartDiagnosticLogDesc": "記錄 Smart 選路決策與連線結果，僅儲存在本機（不含請求內容），用於事後分析"
 }

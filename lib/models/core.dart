@@ -96,6 +96,7 @@ abstract class CoreState with _$CoreState {
     @JsonKey(name: 'smart-sensitivity')
     @Default(SmartSensitivity.balanced)
     SmartSensitivity smartSensitivity,
+    @JsonKey(name: 'smart-diag') @Default(false) bool smartDiag,
     @JsonKey(name: 'network-key') @Default('') String networkKey,
   }) = _CoreState;
 

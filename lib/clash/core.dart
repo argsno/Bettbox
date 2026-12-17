@@ -1057,6 +1057,17 @@ class ClashCore {
     _forget(clashInterface.clearLogs(), 'clearLogs');
   }
 
+  Future<Map<String, Object?>> getSmartDiagStatus() =>
+      _toolboxJson(ActionMethod.getSmartDiagStatus);
+
+  Future<bool> flushSmartDiagLog() async =>
+      await clashInterface.toolboxInvoke(ActionMethod.flushSmartDiagLog) ==
+      'true';
+
+  Future<bool> clearSmartDiagLog() async =>
+      await clashInterface.toolboxInvoke(ActionMethod.clearSmartDiagLog) ==
+      'true';
+
   Future<List<TrackerInfo>> getRequests() async {
     final res = await clashInterface.getRequests();
     if (res.isEmpty) {

@@ -166,6 +166,9 @@ CoreState coreState(Ref ref) {
   final onlyStatisticsProxy = ref.watch(
     appSettingProvider.select((state) => state.onlyStatisticsProxy),
   );
+  final smartDiag = ref.watch(
+    appSettingProvider.select((state) => state.smartDiagnosticLog),
+  );
   final trafficStatsProps = ref.watch(trafficStatsSettingProvider);
   final (delayHistory, smartTakeover, smartNetwork, smartSensitivity) = ref
       .watch(
@@ -193,6 +196,7 @@ CoreState coreState(Ref ref) {
     smartPick: delayHistory && smartTakeover,
     smartNetwork: delayHistory && smartNetwork,
     smartSensitivity: smartSensitivity,
+    smartDiag: smartDiag,
     networkKey: networkKey,
   );
 }

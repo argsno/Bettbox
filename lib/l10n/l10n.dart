@@ -13761,6 +13761,26 @@ class AppLocalizations {
   String get enable {
     return Intl.message('Turn on', name: 'enable', desc: '', args: []);
   }
+
+  /// `Smart diagnostic log`
+  String get smartDiagnosticLog {
+    return Intl.message(
+      'Smart diagnostic log',
+      name: 'smartDiagnosticLog',
+      desc: '',
+      args: [],
+    );
+  }
+
+  /// `Records Smart routing decisions and connection outcomes locally for later analysis (no request content).`
+  String get smartDiagnosticLogDesc {
+    return Intl.message(
+      'Records Smart routing decisions and connection outcomes locally for later analysis (no request content).',
+      name: 'smartDiagnosticLogDesc',
+      desc: '',
+      args: [],
+    );
+  }
 }
 
 class AppLocalizationDelegate extends LocalizationsDelegate<AppLocalizations> {

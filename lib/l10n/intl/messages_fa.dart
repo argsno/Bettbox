@@ -2596,6 +2596,12 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "اجرا تنها پس از اتصال موفق شبکه",
     ),
+    "smartDiagnosticLog": MessageLookupByLibrary.simpleMessage(
+      "گزارش تشخیصی Smart",
+    ),
+    "smartDiagnosticLogDesc": MessageLookupByLibrary.simpleMessage(
+      "تصمیم‌های مسیریابی Smart و نتیجه اتصال‌ها را فقط روی همین دستگاه ذخیره می‌کند (بدون محتوای درخواست) برای تحلیل بعدی.",
+    ),
     "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("ثبت به تفکیک شبکه"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(

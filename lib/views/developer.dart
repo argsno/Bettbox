@@ -14,6 +14,9 @@ class DeveloperView extends ConsumerWidget {
     final enable = ref.watch(
       appSettingProvider.select((state) => state.developerMode),
     );
+    final smartDiag = ref.watch(
+      appSettingProvider.select((state) => state.smartDiagnosticLog),
+    );
     final items = [
       ...generateSection(
         items: [
@@ -29,6 +32,42 @@ class DeveloperView extends ConsumerWidget {
                     );
               },
             ),
+          ),
+          ListItem.switchItem(
+            title: Text(appLocalizations.smartDiagnosticLog),
+            subtitle: Text(appLocalizations.smartDiagnosticLogDesc),
+            delegate: SwitchDelegate(
+              value: smartDiag,
+              onChanged: (value) {
+                ref
+                    .read(appSettingProvider.notifier)
+                    .updateState(
+                      (state) => state.copyWith(smartDiagnosticLog: value),
+                    );
+              },
+            ),
+          ),
+          ListItem(
+            title: Text(appLocalizations.export),
+            subtitle: Text(appLocalizations.smartDiagnosticLog),
+            onTap: () async {
+              final res = await globalState.appController.safeRun<bool>(
+                () => globalState.appController.exportSmartDiagLog(),
+                needLoading: true,
+                title: appLocalizations.exportLogs,
+              );
+              if (res != true || !context.mounted) return;
+              await context.showNotifier(appLocalizations.exportSuccess);
+            },
+          ),
+          ListItem(
+            title: Text(appLocalizations.clear),
+            subtitle: Text(appLocalizations.smartDiagnosticLog),
+            onTap: () async {
+              await globalState.appController.clearSmartDiagLog();
+              if (!context.mounted) return;
+              await context.showNotifier(appLocalizations.success);
+            },
           ),
         ],
       ),

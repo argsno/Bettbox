@@ -72,6 +72,7 @@ type State struct {
 	SmartPick           bool                 `json:"smart-pick"`
 	SmartNetwork        bool                 `json:"smart-network"`
 	SmartSensitivity    string               `json:"smart-sensitivity"`
+	SmartDiag           bool                 `json:"smart-diag"`
 	NetworkKey          string               `json:"network-key"`
 }
 

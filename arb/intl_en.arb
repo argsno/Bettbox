@@ -1591,5 +1591,7 @@
   "delayHistoryUsage": "{size} on disk · {count} records in this profile",
   "delayHistoryOff": "Latency history is off",
   "delayHistoryOffDesc": "When on, each test result is stored locally to draw trends and score health, kept up to 7 days",
-  "enable": "Turn on"
+  "enable": "Turn on",
+  "smartDiagnosticLog": "Smart diagnostic log",
+  "smartDiagnosticLogDesc": "Records Smart routing decisions and connection outcomes locally for later analysis (no request content)."
 }

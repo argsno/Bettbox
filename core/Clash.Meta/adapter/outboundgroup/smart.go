@@ -1041,7 +1041,7 @@ func dialAttemptContext(parentCtx context.Context, attempt, limit int) (context.
 	return context.WithTimeout(parentCtx, budget)
 }
 
-func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration, siteGen uint64) C.Conn {
+func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata, dialDone time.Time, dialLatency time.Duration, siteGen uint64, trace *smartDiagDial) C.Conn {
 	s.reportUsed(proxy.Name())
 	conn.AppendToChains(s)
 
@@ -1059,9 +1059,21 @@ func (s *Smart) wrapDialedConn(conn C.Conn, proxy C.Proxy, metadata *C.Metadata,
 				s.reportFailure(proxy.Name(), metadata, time.Since(dialDone), s.failureCorroborated(seqBefore, err))
 				s.onDialFailed(proxy.Type(), err, s.healthCheck)
 			}
+			if trace != nil {
+				out := "fail"
+				cls := diagErrClass(err)
+				if cls == "cancelled" {
+					out = "cancel"
+				}
+				trace.emitConnFailure(out, cls, diagMs(time.Since(trace.start)))
+			}
 		})
 	}
-	return newSmartConn(conn, s, proxy.Name(), metadata, dialDone, dialLatency, siteGen)
+	wrapped := newSmartConn(conn, s, proxy.Name(), metadata, dialDone, dialLatency, siteGen)
+	if sc, ok := wrapped.(*smartConn); ok {
+		sc.diag = trace
+	}
+	return wrapped
 }
 
 type hedgeResult struct {
@@ -1077,11 +1089,12 @@ type hedgeResult struct {
 // dialHedged dials candidates[0], and if it stays silent past hedgeDelay,
 // concurrently dials candidates[1] so slow or black-holed nodes fail over in
 // sub-second time. The loser is canceled and closed if it finishes late.
-func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, second C.Proxy, hedgeDelay time.Duration, siteGen uint64) (C.Conn, C.Proxy, error, bool) {
+func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, second C.Proxy, hedgeDelay time.Duration, siteGen uint64, trace *smartDiagDial) (C.Conn, C.Proxy, error, bool) {
 	attemptCtx1, cancel1 := dialAttemptContext(ctx, 0, smartDialRetryLimit)
 	ch := make(chan hedgeResult, 2)
 
 	dialOne := func(idx int, dialCtx context.Context, p C.Proxy) {
+		attemptIdx := trace.beginAttempt(p.Name())
 		start := time.Now()
 		seqBefore := s.successSeq.Load()
 		conn, err := p.DialContext(dialCtx, metadata)
@@ -1090,6 +1103,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 		if lat < 0 {
 			lat = 0
 		}
+		trace.finishAttempt(attemptIdx, lat, err)
 		ch <- hedgeResult{idx: idx, proxy: p, conn: conn, err: err, doneAt: done, latency: lat, successBefore: seqBefore}
 	}
 
@@ -1105,7 +1119,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 	case res := <-ch:
 		cancel1()
 		if res.err == nil {
-			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, siteGen), res.proxy, nil, false
+			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, siteGen, trace), res.proxy, nil, false
 		}
 		if smartDialFailure(ctx, res.err) {
 			s.reportFailure(res.proxy.Name(), metadata, res.latency, s.failureCorroborated(res.successBefore, res.err))
@@ -1117,6 +1131,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 			return nil, first, ctx.Err(), false
 		}
 		hedged = true
+		trace.markHedged(hedgeDelay)
 		var attemptCtx2 context.Context
 		attemptCtx2, cancel2 = dialAttemptContext(ctx, 1, smartDialRetryLimit)
 		go dialOne(1, attemptCtx2, second)
@@ -1156,7 +1171,7 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 					}
 				}()
 			}
-			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, connSiteGen), res.proxy, nil, hedged
+			return s.wrapDialedConn(res.conn, res.proxy, metadata, res.doneAt, res.latency, connSiteGen, trace), res.proxy, nil, hedged
 		}
 		lastErr = res.err
 		lastProxy = res.proxy
@@ -1169,7 +1184,8 @@ func (s *Smart) dialHedged(ctx context.Context, metadata *C.Metadata, first, sec
 
 // DialContext implements C.ProxyAdapter
 func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
-	candidates, canHedge, firstScore, siteGen := s.selectDialCandidates(metadata, true, false)
+	trace := s.newSmartDiagDial(metadata, "tcp")
+	candidates, canHedge, firstScore, siteGen := s.selectDialCandidatesDiag(metadata, true, false, trace)
 
 	var lastErr error
 	var lastProxy C.Proxy
@@ -1177,7 +1193,7 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 
 	if canHedge && len(candidates) >= 2 && ctx.Err() == nil {
 		hedgeDelay := smartHedgeDelayFn(firstScore)
-		conn, proxy, err, hedged := s.dialHedged(ctx, metadata, candidates[0], candidates[1], hedgeDelay, siteGen)
+		conn, proxy, err, hedged := s.dialHedged(ctx, metadata, candidates[0], candidates[1], hedgeDelay, siteGen, trace)
 		if err == nil {
 			return conn, nil
 		}
@@ -1200,17 +1216,20 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 			break
 		}
 
+		attemptIdx := trace.beginAttempt(proxy.Name())
 		attemptCtx, cancel := dialAttemptContext(ctx, attempts, smartDialRetryLimit)
 		dialStart := time.Now()
 		seqBefore := s.successSeq.Load()
 		conn, err := proxy.DialContext(attemptCtx, metadata)
 		cancel()
 		if err != nil {
+			elapsed := time.Since(dialStart)
+			trace.finishAttempt(attemptIdx, elapsed, err)
 			lastErr = err
 			lastProxy = proxy
 			attempts++
 			if smartDialFailure(ctx, err) {
-				s.reportFailure(proxy.Name(), metadata, time.Since(dialStart), s.failureCorroborated(seqBefore, err))
+				s.reportFailure(proxy.Name(), metadata, elapsed, s.failureCorroborated(seqBefore, err))
 			} else {
 				s.clearPendingPick(metadata, proxy.Name())
 			}
@@ -1228,8 +1247,9 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 		if dialLatency < 0 {
 			dialLatency = 0
 		}
+		trace.finishAttempt(attemptIdx, dialLatency, nil)
 
-		return s.wrapDialedConn(conn, proxy, metadata, dialDone, dialLatency, siteGen), nil
+		return s.wrapDialedConn(conn, proxy, metadata, dialDone, dialLatency, siteGen, trace), nil
 	}
 
 	if lastErr == nil {
@@ -1237,12 +1257,20 @@ func (s *Smart) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 	} else if lastProxy != nil && smartDialFailure(ctx, lastErr) {
 		s.onDialFailed(lastProxy.Type(), lastErr, s.healthCheck)
 	}
+	if trace != nil {
+		out := "fail"
+		if ctx.Err() == context.Canceled || errors.Is(lastErr, context.Canceled) {
+			out = "cancel"
+		}
+		trace.emitConnFailure(out, diagErrClass(lastErr), diagMs(time.Since(trace.start)))
+	}
 	return nil, lastErr
 }
 
 // ListenPacketContext implements C.ProxyAdapter
 func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
-	candidates, _, _, siteGen := s.selectDialCandidates(metadata, true, true)
+	trace := s.newSmartDiagDial(metadata, "udp")
+	candidates, _, _, siteGen := s.selectDialCandidatesDiag(metadata, true, true, trace)
 
 	var lastErr error
 	var lastProxy C.Proxy
@@ -1258,17 +1286,20 @@ func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
 			break
 		}
 
+		attemptIdx := trace.beginAttempt(proxy.Name())
 		attemptCtx, cancel := dialAttemptContext(ctx, attempts, smartDialRetryLimit)
 		listenStart := time.Now()
 		seqBefore := s.successSeq.Load()
 		pc, err := proxy.ListenPacketContext(attemptCtx, metadata)
 		cancel()
 		if err != nil {
+			elapsed := time.Since(listenStart)
+			trace.finishAttempt(attemptIdx, elapsed, err)
 			lastErr = err
 			lastProxy = proxy
 			attempts++
 			if smartDialFailure(ctx, err) {
-				s.reportFailure(proxy.Name(), metadata, time.Since(listenStart), s.failureCorroborated(seqBefore, err))
+				s.reportFailure(proxy.Name(), metadata, elapsed, s.failureCorroborated(seqBefore, err))
 			} else {
 				s.clearPendingPick(metadata, proxy.Name())
 			}
@@ -1287,16 +1318,31 @@ func (s *Smart) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (
 		if listenLatency < 0 {
 			listenLatency = 0
 		}
+		trace.finishAttempt(attemptIdx, listenLatency, nil)
 		s.reportUsed(proxy.Name())
 		pc.AppendToChains(s)
-		return newSmartPacketConn(pc, s, proxy.Name(), metadata, listenDone, listenLatency, siteGen), nil
+		wrapped := newSmartPacketConn(pc, s, proxy.Name(), metadata, listenDone, listenLatency, siteGen)
+		if sc, ok := wrapped.(*smartPacketConn); ok {
+			sc.diag = trace
+		}
+		return wrapped, nil
 	}
 
 	if lastErr == nil {
+		if trace != nil {
+			trace.emitConnFailure("fail", "no_udp", diagMs(time.Since(trace.start)))
+		}
 		return nil, C.ErrNotSupport
 	}
 	if lastProxy != nil && smartDialFailure(ctx, lastErr) {
 		s.onDialFailed(lastProxy.Type(), lastErr, s.healthCheck)
+	}
+	if trace != nil {
+		out := "fail"
+		if ctx.Err() == context.Canceled || errors.Is(lastErr, context.Canceled) {
+			out = "cancel"
+		}
+		trace.emitConnFailure(out, diagErrClass(lastErr), diagMs(time.Since(trace.start)))
 	}
 	return nil, lastErr
 }
@@ -1937,6 +1983,14 @@ func (s *Smart) findFreshPendingPickLocked(ranked []smartCandidate, siteKey stri
 // pickFirstIndexLocked resolves the first candidate index using the group's
 // pinned member, site memory, and preferred band. Callers must hold s.mu.RLock.
 func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, now time.Time, allowExplore bool) (int, bool) {
+	idx, pinned, _, _ := s.pickFirstIndexMetaLocked(ranked, siteKey, now, allowExplore)
+	return idx, pinned
+}
+
+// pickFirstIndexMetaLocked also reports whether the pick came from an
+// exploration slot or reused a fresh pending pick, for diagnostics.
+// Callers must hold s.mu.RLock.
+func (s *Smart) pickFirstIndexMetaLocked(ranked []smartCandidate, siteKey string, now time.Time, allowExplore bool) (idx int, pinned, explore, pending bool) {
 	var siteProxies map[string]*smartSiteEntry
 	stickyName := ""
 	if siteKey != "" {
@@ -1949,7 +2003,7 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 	if s.selected != "" {
 		for i, item := range ranked {
 			if item.proxy.Name() == s.selected {
-				return i, true
+				return i, true, false, false
 			}
 		}
 	}
@@ -1957,7 +2011,7 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 	hasHit := siteHasFreshHit(siteProxies, now)
 	if !hasHit {
 		if idx, ok := s.findFreshPendingPickLocked(ranked, siteKey, siteProxies, now); ok {
-			return idx, false
+			return idx, false, false, true
 		}
 	}
 
@@ -1965,14 +2019,14 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 	// have a steady exit, so active sites keep consistent egress IPs.
 	if allowExplore && !hasHit && s.service == "" && len(ranked) > 1 && s.pickCounter.Add(1)%smartExploreEvery == 0 {
 		if idx, ok := s.exploreCandidateLocked(ranked, siteProxies, now); ok {
-			return idx, false
+			return idx, false, true, false
 		}
 	}
 
 	// Steadier exits: keep a site on its working policy unless another candidate
 	// is clearly faster (outside the widened site band).
 	if pick, ok := preferredBandPickRaw(ranked, siteProxies, stickyName, now, true, s.serviceGroupPin()); ok {
-		return pick, false
+		return pick, false, false, false
 	}
 
 	// A site whose members all carry fresh site misses still prefers the node
@@ -1980,27 +2034,27 @@ func (s *Smart) pickFirstIndexLocked(ranked []smartCandidate, siteKey string, no
 	if idx, ok := siteSRTTPickRaw(ranked, siteProxies, now, func(item smartCandidate) bool {
 		return item.alive && !item.blocked && !item.avoided
 	}); ok {
-		return idx, false
+		return idx, false, false, false
 	}
 
 	// Fallback when every non-avoided live member has a site miss or all usable
 	// members are avoided: prefer healthy non-avoided, then avoided, then blocked, then dead.
 	for i, item := range ranked {
 		if item.alive && !item.blocked && !item.avoided {
-			return i, false
+			return i, false, false, false
 		}
 	}
 	for i, item := range ranked {
 		if item.alive && !item.blocked {
-			return i, false
+			return i, false, false, false
 		}
 	}
 	for i, item := range ranked {
 		if item.alive {
-			return i, false
+			return i, false, false, false
 		}
 	}
-	return 0, false
+	return 0, false, false, false
 }
 
 // exploreCandidateLocked selects an unsampled or near-top alive member outside
@@ -2059,6 +2113,10 @@ func (s *Smart) exploreCandidateLocked(ranked []smartCandidate, siteProxies map[
 // path (or all UDP-capable candidates up to the retry limit) without building
 // an O(N) slice on large rosters.
 func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP bool) (candidates []C.Proxy, canHedge bool, firstScore float64, siteGen uint64) {
+	return s.selectDialCandidatesDiag(metadata, touch, requireUDP, nil)
+}
+
+func (s *Smart) selectDialCandidatesDiag(metadata *C.Metadata, touch, requireUDP bool, trace *smartDiagDial) (candidates []C.Proxy, canHedge bool, firstScore float64, siteGen uint64) {
 	proxies := s.GetProxies(touch)
 	if len(proxies) == 0 {
 		return nil, false, 0, 0
@@ -2073,7 +2131,7 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 	siteKey := s.memoryKey(metadata)
 
 	s.mu.RLock()
-	firstPick, isPinned := s.pickFirstIndexLocked(ranked, siteKey, now, !requireUDP)
+	firstPick, isPinned, explored, pendingUsed := s.pickFirstIndexMetaLocked(ranked, siteKey, now, !requireUDP)
 	var hit, miss, hasHit, hasPending bool
 	if siteKey != "" && firstPick >= 0 {
 		if record := s.sites[siteKey]; record != nil {
@@ -2132,6 +2190,7 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 		log.Debugln("[Smart] %s picked %s (score %.1fms, siteHit=%t, siteMiss=%t, verified=%t, avoided=%t, site=%q)",
 			s.Name(), first.proxy.Name(), first.score, hit, miss, first.verified, first.avoided, siteKey)
 		if addIfEligible(firstPick) {
+			s.fillSmartDiagDecision(trace, ranked, siteKey, firstPick, hit, miss, hasHit, hasPending || pendingUsed, isPinned, explored, now)
 			return order, false, firstScore, siteGen
 		}
 	}
@@ -2188,6 +2247,7 @@ func (s *Smart) selectDialCandidates(metadata *C.Metadata, touch, requireUDP boo
 	// Only hedge on non-pinned, non-service-group-pin TCP dials when the second
 	// candidate is healthy so service groups preserve strict single-IP affinity.
 	canHedge = !requireUDP && !isPinned && !s.serviceGroupPin() && len(order) >= 2 && secondHealthy
+	s.fillSmartDiagDecision(trace, ranked, siteKey, firstPick, hit, miss, hasHit, hasPending || pendingUsed, isPinned, explored, now)
 	return order, canHedge, firstScore, siteGen
 }
 
@@ -2439,14 +2499,15 @@ func (s *Smart) reportTransfer(name string, metadata *C.Metadata, elapsedMs floa
 	}
 	now := time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.supersededByTakeoverLocked(metadata, name, connSiteGen) {
+		s.mu.Unlock()
 		return
 	}
 	record := s.ensureSiteRecordLocked(key, now)
 	entry := ensureSiteEntryLocked(record, name)
 
 	hasBaseline := record.bestTransferMs > 0 && !record.transferAt.IsZero() && now.Sub(record.transferAt) < smartSiteMemoryTTL
+	prevBest := record.bestTransferMs
 	slow := false
 	if hasBaseline {
 		slow = elapsedMs >= math.Max(record.bestTransferMs*smartSlowTransferRatio, smartSlowTransferFloorMs)
@@ -2454,11 +2515,15 @@ func (s *Smart) reportTransfer(name string, metadata *C.Metadata, elapsedMs floa
 		slow = elapsedMs >= smartSlowTransferAbsMs
 	}
 
+	demoted := false
+	streak := 0
 	if slow {
 		entry.slowStreak++
+		streak = entry.slowStreak
 		if entry.slowStreak >= smartSlowTransferStreak {
 			entry.lastSlow = now
 			entry.slowStreak = 0
+			demoted = true
 			if record.sticky == name {
 				record.sticky = ""
 			}
@@ -2466,19 +2531,38 @@ func (s *Smart) reportTransfer(name string, metadata *C.Metadata, elapsedMs floa
 			s.invalidateRankCacheLocked()
 		}
 		record.updated = now
-		return
-	}
-
-	entry.slowStreak = 0
-	if !hasBaseline {
-		record.bestTransferMs = elapsedMs
-	} else if elapsedMs < record.bestTransferMs {
-		record.bestTransferMs = record.bestTransferMs*0.6 + elapsedMs*0.4
 	} else {
-		record.bestTransferMs = record.bestTransferMs*0.9 + elapsedMs*0.1
+		entry.slowStreak = 0
+		if !hasBaseline {
+			record.bestTransferMs = elapsedMs
+		} else if elapsedMs < record.bestTransferMs {
+			record.bestTransferMs = record.bestTransferMs*0.6 + elapsedMs*0.4
+		} else {
+			record.bestTransferMs = record.bestTransferMs*0.9 + elapsedMs*0.1
+		}
+		record.transferAt = now
+		record.updated = now
 	}
-	record.transferAt = now
-	record.updated = now
+	s.mu.Unlock()
+
+	if smartDiagEnabled.Load() {
+		best := 0.0
+		if hasBaseline {
+			best = prevBest
+		}
+		emitSmartDiag(SmartDiagEvent{
+			E:       "xfer",
+			Group:   s.Name(),
+			Service: s.service,
+			Site:    key,
+			Name:    name,
+			XferMs:  diagRound(elapsedMs),
+			BestMs:  diagRound(best),
+			Slow:    slow,
+			Streak:  streak,
+			Demoted: demoted,
+		})
+	}
 }
 
 func (s *Smart) supersededByTakeoverLocked(metadata *C.Metadata, name string, connSiteGen uint64) bool {
@@ -2580,6 +2664,10 @@ func (s *Smart) invalidateRankCacheLocked() {
 }
 
 func (s *Smart) reportRetransmit(name string, delta sockstat.TCPStats, baseOK bool) {
+	s.reportRetransmitWithMeta(name, nil, delta, baseOK)
+}
+
+func (s *Smart) reportRetransmitWithMeta(name string, metadata *C.Metadata, delta sockstat.TCPStats, baseOK bool) {
 	if !baseOK {
 		return
 	}
@@ -2599,6 +2687,24 @@ func (s *Smart) reportRetransmit(name string, delta sockstat.TCPStats, baseOK bo
 	}
 	s.markStateDirtyLocked()
 	s.mu.Unlock()
+
+	rttVarMs := float64(delta.RTTVar) / float64(time.Millisecond)
+	if smartDiagEnabled.Load() && (hasLoss || rttVarMs > smartJitterBaseMs) {
+		ev := SmartDiagEvent{
+			E:        "tcp",
+			Group:    s.Name(),
+			Service:  s.service,
+			Name:     name,
+			Loss:     hasLoss,
+			Ratio:    ratio,
+			RTTMs:    diagRound(float64(delta.RTT) / float64(time.Millisecond)),
+			RTTVarMs: diagRound(rttVarMs),
+		}
+		if metadata != nil {
+			ev.Site = s.memoryKey(metadata)
+		}
+		emitSmartDiag(ev)
+	}
 }
 
 func (s *Smart) reportUsed(name string) {
@@ -2893,6 +2999,7 @@ type smartConn struct {
 	dialLatency   time.Duration // time spent in proxy.DialContext
 	siteGen       uint64
 	successBefore uint64
+	diag          *smartDiagDial
 
 	firstWriteNano atomic.Int64 // UnixNano recorded right before the first outbound write
 	wroteData      atomic.Bool
@@ -2977,6 +3084,9 @@ func (c *smartConn) onSilentTimeout() {
 	}
 	if c.silentReported.CompareAndSwap(false, true) {
 		c.smart.reportFailureTracked(c.proxyName, c.metadata, c.failureElapsed(), c.smart.failureCorroborated(c.successBefore, nil), true)
+		if trace := c.diag; trace != nil {
+			trace.emitConnFailure("silent", "silent_timeout", diagMs(time.Since(trace.start)))
+		}
 	}
 }
 
@@ -3051,6 +3161,14 @@ func (c *smartConn) Write(b []byte) (int, error) {
 	// is included in first-response latency.
 	startNano := time.Now().UnixNano()
 	n, err := c.Conn.Write(b)
+	if err != nil && c.diag != nil {
+		out := "fail"
+		cls := diagErrClass(err)
+		if cls == "cancelled" {
+			out = "cancel"
+		}
+		c.diag.emitConnFailure(out, cls, diagMs(time.Since(c.diag.start)))
+	}
 	if n > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
 		if c.wroteData.CompareAndSwap(false, true) {
@@ -3067,6 +3185,14 @@ func (c *smartConn) WriteBuffer(buffer *buf.Buffer) error {
 	size := buffer.Len()
 	startNano := time.Now().UnixNano()
 	err := c.Conn.WriteBuffer(buffer)
+	if err != nil && c.diag != nil {
+		out := "fail"
+		cls := diagErrClass(err)
+		if cls == "cancelled" {
+			out = "cancel"
+		}
+		c.diag.emitConnFailure(out, cls, diagMs(time.Since(c.diag.start)))
+	}
 	if err == nil && size > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
 		if c.wroteData.CompareAndSwap(false, true) {
@@ -3083,13 +3209,27 @@ func (c *smartConn) Close() error {
 		// Skip socket sampling on multiplexed/UDP transports where Bind failed.
 		if c.baseOK && c.sampler != nil {
 			if stats, ok := c.sampler.Sample(); ok {
-				c.smart.reportRetransmit(c.proxyName, stats.Sub(c.base), true)
+				c.smart.reportRetransmitWithMeta(c.proxyName, c.metadata, stats.Sub(c.base), true)
 			}
 		}
 		if c.wroteData.Load() && !c.gotData.Load() && !c.silentReported.Load() {
 			if c.shouldReportUnanswered() {
 				c.smart.reportFailureTracked(c.proxyName, c.metadata, c.failureElapsed(), c.smart.failureCorroborated(c.successBefore, nil), true)
 			}
+		}
+		if c.diag != nil && !c.gotData.Load() {
+			out, errClass := "cancel", "client_closed"
+			switch {
+			case c.readErr.Load():
+				out, errClass = "read_error", "read_error"
+			case c.silentReported.Load():
+				out, errClass = "silent", "silent_timeout"
+			case !c.wroteData.Load():
+				out, errClass = "cancel", "no_write"
+			case c.shouldReportUnanswered():
+				out, errClass = "unanswered", "unanswered"
+			}
+			c.diag.emitConnFailure(out, errClass, diagMs(time.Since(c.diag.start)))
 		}
 	})
 	return c.Conn.Close()
@@ -3136,8 +3276,17 @@ func (c *smartConn) markFirstByte(nowNano int64) {
 				base = firstWrite
 			}
 		}
-		delayMs := float64(firstResponseDelay(base, time.Unix(0, nowNano), c.dialLatency)) / float64(time.Millisecond)
+		firstByteAt := time.Unix(0, nowNano)
+		delayMs := float64(firstResponseDelay(base, firstByteAt, c.dialLatency)) / float64(time.Millisecond)
 		c.smart.reportLatencyWithGen(c.proxyName, c.metadata, delayMs, c.siteGen, true)
+		if trace := c.diag; trace != nil {
+			waitMs := diagMs(firstByteAt.Sub(trace.start))
+			if c.silentReported.Load() {
+				trace.emitConnRevert(c.proxyName, delayMs, waitMs)
+			} else {
+				trace.emitConnSuccess(c.proxyName, diagMs(c.dialLatency), delayMs, waitMs, false)
+			}
+		}
 	})
 }
 
@@ -3169,6 +3318,7 @@ type smartPacketConn struct {
 	metadata      *C.Metadata
 	siteGen       uint64
 	successBefore uint64
+	diag          *smartDiagDial
 
 	listenDone    time.Time     // listen completion, the earliest point latency can start
 	listenLatency time.Duration // time spent in proxy.ListenPacketContext
@@ -3240,6 +3390,9 @@ func (c *smartPacketConn) onSilentTimeout() {
 	}
 	if c.silentReported.CompareAndSwap(false, true) {
 		c.smart.reportFailureTracked(c.proxyName, c.metadata, c.failureElapsed(), c.smart.failureCorroborated(c.successBefore, nil), true)
+		if trace := c.diag; trace != nil {
+			trace.emitConnFailure("silent", "silent_timeout", diagMs(time.Since(trace.start)))
+		}
 	}
 }
 
@@ -3282,6 +3435,14 @@ func (c *smartPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	}
 	startNano := time.Now().UnixNano()
 	n, err := c.PacketConn.WriteTo(b, addr)
+	if err != nil && c.diag != nil {
+		out := "fail"
+		cls := diagErrClass(err)
+		if cls == "cancelled" {
+			out = "cancel"
+		}
+		c.diag.emitConnFailure(out, cls, diagMs(time.Since(c.diag.start)))
+	}
 	if n > 0 {
 		c.firstWriteNano.CompareAndSwap(0, startNano)
 		if c.wroteData.CompareAndSwap(false, true) {
@@ -3299,6 +3460,20 @@ func (c *smartPacketConn) Close() error {
 			if c.shouldReportUnanswered() {
 				c.smart.reportFailureTracked(c.proxyName, c.metadata, c.failureElapsed(), c.smart.failureCorroborated(c.successBefore, nil), true)
 			}
+		}
+		if c.diag != nil && !c.gotData.Load() {
+			out, errClass := "cancel", "client_closed"
+			switch {
+			case c.readErr.Load():
+				out, errClass = "read_error", "read_error"
+			case c.silentReported.Load():
+				out, errClass = "silent", "silent_timeout"
+			case !c.wroteData.Load():
+				out, errClass = "cancel", "no_write"
+			case c.shouldReportUnanswered():
+				out, errClass = "unanswered", "unanswered"
+			}
+			c.diag.emitConnFailure(out, errClass, diagMs(time.Since(c.diag.start)))
 		}
 	})
 	return c.PacketConn.Close()
@@ -3333,8 +3508,17 @@ func (c *smartPacketConn) markFirstRead() {
 				base = firstWrite
 			}
 		}
-		delayMs := float64(firstResponseDelay(base, time.Now(), c.listenLatency)) / float64(time.Millisecond)
+		now := time.Now()
+		delayMs := float64(firstResponseDelay(base, now, c.listenLatency)) / float64(time.Millisecond)
 		c.smart.reportLatencyWithGen(c.proxyName, c.metadata, delayMs, c.siteGen, true)
+		if trace := c.diag; trace != nil {
+			waitMs := diagMs(now.Sub(trace.start))
+			if c.silentReported.Load() {
+				trace.emitConnRevert(c.proxyName, delayMs, waitMs)
+			} else {
+				trace.emitConnSuccess(c.proxyName, diagMs(c.listenLatency), delayMs, waitMs, false)
+			}
+		}
 	})
 }
 

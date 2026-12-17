@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/outboundgroup"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 )
@@ -346,6 +347,7 @@ func handleAsyncTestDelays(paramsString string, fn func(string)) {
 	for i := range params.Targets {
 		params.Targets[i].Url = delayTestURL(params.Targets[i].Url)
 	}
+	smartDiagHook(outboundgroup.SmartDiagEvent{E: "user", Action: "delay_test", Count: len(params.Targets)})
 	ctx, batch := startDelayBatch(params.Targets)
 	go func() {
 		delayPushLock.Lock()

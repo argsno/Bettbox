@@ -226,6 +226,7 @@ abstract class AppSettingProps with _$AppSettingProps {
     @Default(false) bool hidden,
     @Default(true) bool keepDockIcon,
     @Default(false) bool developerMode,
+    @Default(false) bool smartDiagnosticLog,
     @Default(RecoveryStrategy.compatible) RecoveryStrategy recoveryStrategy,
     @Default('') String backupPassword,
     @Default(false) bool enableHighPriority,

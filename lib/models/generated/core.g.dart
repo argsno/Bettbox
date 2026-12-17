@@ -105,6 +105,7 @@ _CoreState _$CoreStateFromJson(Map<String, dynamic> json) => _CoreState(
         json['smart-sensitivity'],
       ) ??
       SmartSensitivity.balanced,
+  smartDiag: json['smart-diag'] as bool? ?? false,
   networkKey: json['network-key'] as String? ?? '',
 );
 
@@ -120,6 +121,7 @@ Map<String, dynamic> _$CoreStateToJson(
   'smart-pick': instance.smartPick,
   'smart-network': instance.smartNetwork,
   'smart-sensitivity': _$SmartSensitivityEnumMap[instance.smartSensitivity]!,
+  'smart-diag': instance.smartDiag,
   'network-key': instance.networkKey,
 };
 
@@ -371,6 +373,9 @@ const _$ActionMethodEnumMap = {
   ActionMethod.stopLog: 'stopLog',
   ActionMethod.getLogs: 'getLogs',
   ActionMethod.clearLogs: 'clearLogs',
+  ActionMethod.getSmartDiagStatus: 'getSmartDiagStatus',
+  ActionMethod.flushSmartDiagLog: 'flushSmartDiagLog',
+  ActionMethod.clearSmartDiagLog: 'clearSmartDiagLog',
   ActionMethod.startTrackRequests: 'startTrackRequests',
   ActionMethod.stopTrackRequests: 'stopTrackRequests',
   ActionMethod.getRequests: 'getRequests',

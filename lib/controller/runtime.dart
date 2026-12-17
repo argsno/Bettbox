@@ -134,6 +134,35 @@ extension AppControllerRuntime on AppController {
     await WakelockPlus.enable();
   }
 
+  Future<bool> exportSmartDiagLog() async {
+    await clashCore.flushSmartDiagLog();
+    final homePath = await appPath.homeDirPath;
+    final dir = Directory(join(homePath, 'smart-log'));
+    if (!await dir.exists()) return false;
+    final files = await dir
+        .list()
+        .where((entity) => entity is File && entity.path.endsWith('.jsonl'))
+        .cast<File>()
+        .toList();
+    files.sort((a, b) => a.path.compareTo(b.path));
+    final builder = BytesBuilder(copy: false);
+    for (final file in files) {
+      try {
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) continue;
+        builder.add(bytes);
+        if (bytes.last != 0x0a) builder.addByte(0x0a);
+      } catch (_) {}
+    }
+    if (builder.length == 0) return false;
+    final name = '${appName}_smart_diag_${DateTime.now().show}.jsonl';
+    return await picker.saveFile(name, builder.takeBytes()) != null;
+  }
+
+  Future<void> clearSmartDiagLog() async {
+    await clashCore.clearSmartDiagLog();
+  }
+
   Future<bool> exportLogs() async {
     final logsRaw = _ref
         .read(filteredLogsProvider)

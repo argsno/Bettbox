@@ -358,6 +358,15 @@ func handleAction(action *Action, result ActionResult) {
 	case clearLogsMethod:
 		result.success(handleClearLogs())
 		return
+	case getSmartDiagStatusMethod:
+		result.success(handleGetSmartDiagStatus())
+		return
+	case flushSmartDiagLogMethod:
+		result.success(handleFlushSmartDiagLog())
+		return
+	case clearSmartDiagLogMethod:
+		result.success(handleClearSmartDiagLog())
+		return
 	case exportConfigMethod:
 		var params ExportConfigParams
 		if err := json.Unmarshal([]byte(action.Data.(string)), &params); err != nil {

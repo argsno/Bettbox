@@ -17,6 +17,7 @@ extension GlobalStateParams on GlobalState {
           config.proxiesStyle.delayStability &&
           config.proxiesStyle.smartNetwork,
       smartSensitivity: config.proxiesStyle.smartSensitivity,
+      smartDiag: config.appSetting.smartDiagnosticLog,
       networkKey: system.isAndroid
           ? ''
           : appState.localNetwork?.networkKey ?? '',

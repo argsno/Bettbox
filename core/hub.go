@@ -95,6 +95,9 @@ func handleInitClash(paramsString string) bool {
 		isInit = true
 		ensureLogSubscriber()
 		initPermissionGuard(params.HomeDir)
+		setSmartDiagHome(params.HomeDir)
+		updateSmartDiagMeta()
+		configureSmartDiag(state.CurrentState.SmartDiag)
 		startIPv6Monitor()
 	}
 	return isInit
@@ -154,6 +157,7 @@ func handleForceGc(forceFreeOSMemory, purge bool) bool {
 func handleShutdown() bool {
 	toolbox.FlushTrafficStats()
 	toolbox.FlushKvStore()
+	shutdownSmartDiag()
 	closeDelayStore()
 	stopListeners()
 	executor.Shutdown()
@@ -418,6 +422,13 @@ func handleChangeProxy(data string, fn func(string string)) {
 			return
 		}
 		noteSmartGroup(groupName)
+		smartDiagHook(outboundgroup.SmartDiagEvent{
+			E:      "user",
+			Action: "select",
+			Group:  groupName,
+			Name:   proxyName,
+			Out:    "ok",
+		})
 
 		fn("")
 	}()
@@ -436,7 +447,14 @@ func handleSetProxyAvoided(data string) string {
 	if err := json.Unmarshal([]byte(data), &params); err != nil {
 		return err.Error()
 	}
-	outboundgroup.SetProxyAvoided(params.ProxyName, params.Avoided)
+	changed := outboundgroup.SetProxyAvoided(params.ProxyName, params.Avoided)
+	smartDiagHook(outboundgroup.SmartDiagEvent{
+		E:       "user",
+		Action:  "avoid",
+		Name:    params.ProxyName,
+		Avoided: params.Avoided,
+		Changed: changed,
+	})
 	return ""
 }
 
@@ -1101,6 +1119,7 @@ func handleSetState(params string) {
 	setStateMu.Lock()
 	defer setStateMu.Unlock()
 	_ = json.Unmarshal([]byte(params), state.CurrentState)
+	prevMeta, curMeta := updateSmartDiagMeta()
 	tunnel.SetBlockQUIC(
 		state.CurrentState.VpnProps.DisableQuic,
 		state.CurrentState.VpnProps.DisableQuicBypassDirect,
@@ -1113,6 +1132,8 @@ func handleSetState(params string) {
 	configureSmartNetwork(state.CurrentState.SmartNetwork, state.CurrentState.NetworkKey)
 	configureSmartSensitivity(state.CurrentState.SmartSensitivity)
 	configureSmartPick(state.CurrentState.SmartPick)
+	configureSmartDiag(state.CurrentState.SmartDiag)
+	emitSmartDiagStateChanges(prevMeta, curMeta)
 }
 
 func configSnippet(rawCfg *config.RawConfig) map[string]any {
@@ -1627,6 +1648,7 @@ func init() {
 		pushDelay(Delay{Url: url, Name: name, Value: value})
 		recordDelaySample(url, name, delay)
 		noteSmartSample(url)
+		outboundgroup.EmitURLTestProbe(url, name, delay)
 	}
 	route.SwitchProxiesCallback = func(group string, _ string) {
 		notifyGroupsChanged()

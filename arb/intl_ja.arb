@@ -1592,5 +1592,7 @@
   "delayHistoryUsage": "使用容量 {size} · 現在のプロファイル {count} 件",
   "delayHistoryOff": "遅延履歴の記録はオフです",
   "delayHistoryOffDesc": "オンにすると測定結果をローカルに記録し、推移の表示と健全度の算出に使います（最大 7 日）",
-  "enable": "オンにする"
+  "enable": "オンにする",
+  "smartDiagnosticLog": "Smart 診断ログ",
+  "smartDiagnosticLogDesc": "Smart の経路選択と接続結果を端末内に記録します（リクエスト内容は含みません）。後で分析するために使用します。"
 }
