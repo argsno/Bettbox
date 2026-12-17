@@ -657,6 +657,10 @@ type Smart struct {
 	attempts  map[string]serviceProbeAttempt
 	lastProbe time.Time
 	probing   bool
+	// verdictRefreshBefore marks the last network change: verdicts older than
+	// it keep ranking but are due for a re-probe, so old blocked/verified
+	// conclusions hold until fresh answers arrive.
+	verdictRefreshBefore time.Time
 	// forcePending holds the members a manual re-test asked for while another
 	// probe run was in flight, and forcePendingCurrent the member the group was
 	// routing through at that moment; the next run picks both up.

@@ -2,7 +2,6 @@ package cachefile
 
 import (
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -137,36 +136,6 @@ func (c *CacheFile) SetSmartState(key string, payload []byte) {
 	})
 	if err != nil {
 		log.Warnln("[CacheFile] write smart state to %s failed: %s", c.DB.Path(), err.Error())
-	}
-}
-
-// DeleteSmartVerdictsByPrefix removes every smart verdict whose key carries
-// the prefix (a service name plus separator).
-func (c *CacheFile) DeleteSmartVerdictsByPrefix(prefix string) {
-	if c == nil || c.DB == nil || prefix == "" {
-		return
-	}
-	err := c.DB.Batch(func(t *bbolt.Tx) error {
-		bucket := t.Bucket(bucketSmartVerdicts)
-		if bucket == nil {
-			return nil
-		}
-		var keys [][]byte
-		cursor := bucket.Cursor()
-		for k, _ := cursor.First(); k != nil; k, _ = cursor.Next() {
-			if strings.HasPrefix(string(k), prefix) {
-				keys = append(keys, append([]byte(nil), k...))
-			}
-		}
-		for _, key := range keys {
-			if err := bucket.Delete(key); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		log.Warnln("[CacheFile] delete smart verdicts in %s failed: %s", c.DB.Path(), err.Error())
 	}
 }
 

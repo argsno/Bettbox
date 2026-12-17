@@ -796,6 +796,58 @@ func TestSmartSelectServiceProbeMembers(t *testing.T) {
 	}
 }
 
+func TestSmartNetworkChangeRefreshesFreshVerdicts(t *testing.T) {
+	alive := newFakeProxy("Alive", 100)
+	slow := newFakeProxy("Slow", 300)
+	s := newTestSmartWithProxies(alive, slow)
+	s.service = "openai"
+	now := time.Now()
+	s.verdicts["Alive"] = serviceVerdict{at: now, known: true}
+	s.verdicts["Slow"] = serviceVerdict{at: now, known: true}
+	s.lastProbe = now.Add(-2 * serviceProbeInterval)
+
+	s.OnNetworkChanged()
+
+	s.mu.Lock()
+	members, _ := s.selectServiceProbeMembersLocked(s.Proxies(), time.Now())
+	s.mu.Unlock()
+	if got, want := names(members), []string{"Alive", "Slow"}; !slices.Equal(got, want) {
+		t.Fatalf("fresh verdicts kept across a network change must be re-probed, want %v got %v", want, got)
+	}
+
+	// Fresh answers recorded after the network change end the refresh pass.
+	s.mu.Lock()
+	for _, proxy := range []C.Proxy{alive, slow} {
+		s.verdicts[proxy.Name()] = serviceVerdict{at: time.Now(), known: true}
+	}
+	members, _ = s.selectServiceProbeMembersLocked(s.Proxies(), time.Now())
+	s.mu.Unlock()
+	if len(members) != 0 {
+		t.Fatalf("verdicts refreshed after the network change must not be probed again, got %v", names(members))
+	}
+}
+
+func TestSmartNetworkChangeKeepsVerifiedPreference(t *testing.T) {
+	unknown := newFakeProxy("Unknown", 100)
+	verified := newFakeProxy("Verified", 400)
+	s := newTestSmartWithProxies(unknown, verified)
+	s.service = "google-gemini"
+	now := time.Now()
+	s.verdicts["Verified"] = serviceVerdict{at: now.Add(-time.Minute), known: true, region: "JPN"}
+	s.lastProbe = now
+
+	s.OnNetworkChanged()
+	// This test only checks ranking, not the re-probe run itself.
+	s.mu.Lock()
+	s.lastProbe = time.Now()
+	s.mu.Unlock()
+
+	order := s.orderedCandidates(&C.Metadata{Host: "gemini.google.com"}, false)
+	if got, want := names(order), []string{"Verified", "Unknown"}; !slices.Equal(got, want) {
+		t.Fatalf("a kept verdict must keep the verified member ahead of a faster unknown one: want %v got %v", want, got)
+	}
+}
+
 func TestSmartSelectServiceProbeMembersCandidateCap(t *testing.T) {
 	var proxies []C.Proxy
 	for i := 0; i < 40; i++ {

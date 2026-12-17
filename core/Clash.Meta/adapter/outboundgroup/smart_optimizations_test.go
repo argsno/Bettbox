@@ -252,19 +252,13 @@ func TestSmartStatePersistenceSkipsStale(t *testing.T) {
 	}
 }
 
-// A network change ages member state, drops service verdicts and
-// asks for persisted verdicts of that service to be deleted.
+// A network change ages member state and keeps service verdicts intact,
+// marking them due for a re-probe so old conclusions still rank members.
 
-func TestSmartNetworkChangeAgesStateAndDropsVerdicts(t *testing.T) {
-	var deleted []string
-	restoreHook := deletePersistedVerdictsHook
-	deletePersistedVerdictsHook = func(service string) { deleted = append(deleted, service) }
+func TestSmartNetworkChangeAgesStateAndKeepsVerdicts(t *testing.T) {
 	restoreStore := smartStateStoreFunc
 	smartStateStoreFunc = func() smartStateStore { return newMemStateStore() }
-	defer func() {
-		deletePersistedVerdictsHook = restoreHook
-		smartStateStoreFunc = restoreStore
-	}()
+	defer func() { smartStateStoreFunc = restoreStore }()
 
 	now := time.Now()
 	p0 := newFakeProxy("n0", 100)
@@ -273,27 +267,44 @@ func TestSmartNetworkChangeAgesStateAndDropsVerdicts(t *testing.T) {
 	st := &smartPolicyState{score: 100, lastSample: now}
 	st.observeFailure(now, 600)
 	s.states["n0"] = st
-	s.verdicts["n0"] = serviceVerdict{known: true, region: "US", at: now}
+	verdict := serviceVerdict{known: true, region: "US", at: now.Add(-time.Minute)}
+	s.verdicts["n0"] = verdict
+	s.attempts["n0"] = serviceProbeAttempt{at: now, fails: 1}
+	s.lastProbe = now
 	s.sites["example.com"] = &smartSiteRecord{updated: now}
 
 	before := st.effectiveScore(500, now)
 	s.OnNetworkChanged()
 	after := st.effectiveScore(500, now)
 
-	if len(s.verdicts) != 0 {
-		t.Fatalf("verdicts must be dropped on network change, got %v", s.verdicts)
+	s.mu.RLock()
+	kept, ok := s.verdicts["n0"]
+	attempts := len(s.attempts)
+	lastProbe := s.lastProbe
+	refreshBefore := s.verdictRefreshBefore
+	sites := len(s.sites)
+	s.mu.RUnlock()
+
+	if !ok || kept.known != verdict.known || kept.blocked != verdict.blocked || kept.region != verdict.region || !kept.at.Equal(verdict.at) {
+		t.Fatalf("network change must keep the last verdict intact, got %+v", kept)
 	}
-	if len(s.sites) != 0 {
-		t.Fatalf("site memory must be cleared on network change, got %v", s.sites)
+	if attempts != 0 {
+		t.Fatalf("probe attempts must be cleared on network change, got %d", attempts)
+	}
+	if !lastProbe.IsZero() {
+		t.Fatalf("network change must allow a probe run on the next dial, lastProbe=%v", lastProbe)
+	}
+	if refreshBefore.IsZero() || !kept.at.Before(refreshBefore) {
+		t.Fatalf("kept verdict must be marked due for refresh, refreshBefore=%v verdictAt=%v", refreshBefore, kept.at)
+	}
+	if sites != 0 {
+		t.Fatalf("site memory must be cleared on network change, got %d", sites)
 	}
 	if st.penalized(now) {
 		t.Fatal("failure penalty must be aged out of the visible band by a network change")
 	}
 	if !(after < before) {
 		t.Fatalf("aged state must relax toward fallback: before=%v after=%v", before, after)
-	}
-	if len(deleted) != 1 || deleted[0] != "openai\x00" {
-		t.Fatalf("persisted verdicts must be deleted for the service, got %q", deleted)
 	}
 }
 

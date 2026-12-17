@@ -60,8 +60,8 @@ func setNetworkKey(key string) {
 
 // notifySmartGroupsNetworkChanged tells every fork smart group that the
 // egress network changed, so scores measured under the old path age out and
-// service verdicts (an egress property) are re-probed. Independent of the
-// smart-takeover toggles above: the network change is a fact either way.
+// service verdicts are re-probed while the old ones keep ranking. Independent
+// of the smart-takeover toggles above: the network change is a fact either way.
 func notifySmartGroupsNetworkChanged() {
 	seen := map[string]struct{}{}
 	for _, proxy := range tunnel.Proxies() {

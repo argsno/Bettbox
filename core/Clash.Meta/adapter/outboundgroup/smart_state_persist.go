@@ -37,15 +37,6 @@ var smartStateStoreFunc = func() smartStateStore {
 	return cachefile.Cache()
 }
 
-// deletePersistedVerdictsHook removes persisted verdicts for a key prefix
-// (service name plus separator). It is a variable so tests can observe it
-// without touching the real cache DB.
-var deletePersistedVerdictsHook = func(prefix string) {
-	if cache := cachefile.Cache(); cache != nil {
-		cache.DeleteSmartVerdictsByPrefix(prefix)
-	}
-}
-
 // persistedSmartState is the on-disk form of one member's policy state.
 // Timestamps are Unix milliseconds; SavedAt drives the TTL check on load.
 type persistedSmartState struct {
@@ -368,24 +359,27 @@ func (s *Smart) ensureStatesLoaded(proxies []C.Proxy) {
 
 // OnNetworkChanged ages member state under the assumption the egress path
 // changed: scores relax toward the synthetic fallback, failure cooldowns
-// expire, service verdicts (an egress property) are dropped in memory and
-// on disk, and site stickiness is forgotten. The next health check and dial
-// re-probe under the new egress.
+// expire, site stickiness is forgotten, and service verdicts stay in memory
+// and on disk so ranking keeps the last blocked/verified answer until the
+// next probe runs re-check members under the new path.
 func (s *Smart) OnNetworkChanged() {
 	if s.GroupBase == nil {
 		return
 	}
 	// Load first so disk-restored members age with the in-memory ones.
 	s.ensureStatesLoaded(s.GetProxies(false))
+	now := time.Now()
 	s.mu.Lock()
 	for _, st := range s.states {
 		st.ageBy(smartNetworkAgeShift)
 	}
-	s.verdicts = make(map[string]serviceVerdict)
 	// Probe attempts/backoff are egress-specific too; keeping them would
-	// delay the re-probe the verdict drop is meant to trigger.
+	// delay the re-probe the network change asks for.
 	s.attempts = make(map[string]serviceProbeAttempt)
 	s.lastProbe = time.Time{}
+	if s.service != "" {
+		s.verdictRefreshBefore = now
+	}
 	s.sites = make(map[string]*smartSiteRecord)
 	s.sitePending = make(map[string]smartPendingPick)
 	s.pending = make(map[smartFailureKey]*smartHeldFailure)
@@ -394,11 +388,7 @@ func (s *Smart) OnNetworkChanged() {
 	s.failedWitnesses = make(map[string]struct{})
 	s.invalidateRankCacheLocked()
 	s.markStateDirtyLocked()
-	service := s.service
 	s.mu.Unlock()
 
-	if service != "" {
-		deletePersistedVerdictsHook(service + "\x00")
-	}
 	s.persistStatesNow(smartStateStoreFunc())
 }

@@ -937,7 +937,8 @@ func (s *Smart) selectServiceProbeMembersFromSnapLocked(proxies []C.Proxy, snaps
 		}
 
 		offered++
-		if hasVerdict && verdict.known && now.Sub(verdict.at) < serviceVerdictRefresh {
+		refreshDue := hasVerdict && !s.verdictRefreshBefore.IsZero() && verdict.at.Before(s.verdictRefreshBefore)
+		if hasVerdict && verdict.known && now.Sub(verdict.at) < serviceVerdictRefresh && !refreshDue {
 			continue
 		}
 		if inBackoff {
